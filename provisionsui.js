@@ -2,7 +2,7 @@
 import { etat, pret, lot, nouvelId, serverTimestamp, categoriesTriees, comparerComptes } from "./store.js";
 import { euros, versCentimes, versSaisie, aujourdhui, dateFr } from "./format.js";
 import { h, modale, champ, selecteur } from "./ui.js";
-import { situationProvision, syntheseProvisions, datesVersements, mensualiteProvision } from "./provisions.js";
+import { situationProvision, syntheseProvisions, datesVersements, mensualiteProvision, provisionneAu, renouveler, ajouterMois } from "./provisions.js";
 import { suivante } from "./planning.js";
 import { blocCorrections, caseSuppression, appliquerAuxOps, recaler, supprimerOps, opsNonPointees } from "./corrections.js";
 import { formPlanifiee } from "./echeancier.js";
@@ -26,6 +26,8 @@ export function formProvision(p = null) {
   const iSource = selecteur([["", "Aucun : le versement est une recette du compte"], ...optComptes], p?.sourceId || "");
   const iCat = selecteur([["", "— aucune —"], ...categoriesTriees(false, p?.categorieId).map((c) => [c.id, c.libelle])], p?.categorieId || "");
   const iCreer = h("input", { type: "checkbox", checked: p ? !!(p.echeanceId || p.operationId) : true });
+  const iRenouv = h("input", { type: "checkbox", checked: p ? !!p.renouvelable : false });
+  const iCycle = h("input", { type: "number", min: "1", max: "120", value: p?.cycle || p?.nb || 12 });
   const indice = h("p", { class: "note" });
   const erreur = h("p", { class: "erreur" });
   const courant = () => ({ total: Math.abs(versCentimes(iTotal.value) || 0), nb: Math.floor(Number(iNb.value)) || 0, premier: iPremier.value });
@@ -57,6 +59,8 @@ export function formProvision(p = null) {
   const { dialogue, formulaire } = modale(p ? "Provision" : "Nouvelle provision", [
     champ("Nom", iNom), champ("Total de l'avis (€)", iTotal), champ("Nombre de mois de versement", iNb),
     champ("Premier versement", iPremier), indice, champ("Date du prélèvement de l'avis", iPrelev),
+    h("label", { class: "case" }, iRenouv, "Renouvelable : le cycle repart après chaque prélèvement"),
+    champ("Durée du cycle (mois) : décalage des dates au renouvellement", iCycle),
     champ("Compte qui reçoit la provision", iCompte), champ("Versement depuis le compte (facultatif)", iSource), champ("Catégorie du prélèvement (facultatif)", iCat),
     h("label", { class: "case" }, iCreer, p ? "Mettre à jour l'échéance mensuelle et le prélèvement" : "Créer l'échéance mensuelle et le prélèvement dans mes comptes"),
     h("p", { class: "note" }, "Les opérations créées ne sont pas marquées « à exporter »."), corr.noeud, supp.noeud, casePrelev, erreur, actions]);
@@ -67,7 +71,8 @@ export function formProvision(p = null) {
     if (iSource.value && iSource.value === iCompte.value) { erreur.textContent = "Choisissez deux comptes différents."; return; }
     const nom = iNom.value.trim();
     const fiche = { id: p?.id || nouvelId("reglages"), nom, total: c.total, nb: c.nb, premier: c.premier, prelevement: iPrelev.value, compteId: iCompte.value, sourceId: iSource.value || null,
-      categorieId: iCat.value || null, echeanceId: p?.echeanceId || null, operationId: p?.operationId || null };
+      categorieId: iCat.value || null, echeanceId: p?.echeanceId || null, operationId: p?.operationId || null,
+      renouvelable: iRenouv.checked, cycle: Math.floor(Number(iCycle.value)) || c.nb, report: p?.report || 0, historique: p?.historique || [] };
     const l = lot();
     if (iCreer.checked) {
       const m = mensualiteProvision(fiche), dates = datesVersements(fiche), ancre = +fiche.premier.slice(8, 10);
@@ -97,6 +102,74 @@ export function formProvision(p = null) {
   });
 }
 
+// Règlement et renouvellement : écart entre le provisionné et le montant réellement réglé, report, montant du cycle suivant.
+function formRenouvellement(p) {
+  const op = p.operationId ? etat.operations.find((o) => o.id === p.operationId && o.statut !== "annule") : null;
+  const provisionne = provisionneAu(p, p.prelevement);
+  const iRegle = h("input", { type: "text", inputmode: "decimal", autocomplete: "off", value: versSaisie(op ? Math.abs(op.montant) : p.total) });
+  const iEcart = selecteur([["reporter", "Reporter l'écart sur le cycle suivant"], ["solder", "Solder l'écart (repartir de zéro)"]], "reporter");
+  const iSuivant = selecteur([["regle", "Reprendre le montant réglé"], ["garde", `Garder le montant actuel (${euros(p.total)})`], ["autre", "Saisir un autre montant"]], "regle");
+  const iAutre = h("input", { type: "text", inputmode: "decimal", placeholder: "0,00", autocomplete: "off" });
+  const cAutre = champ("Autre montant (€)", iAutre);
+  const recap = h("div", { class: "carte synthese-budget" });
+  const apercu = h("p", { class: "note" });
+  const erreur = h("p", { class: "erreur" });
+  const ligne = (a, b, cls) => h("div", { class: "ligne-synthese" }, h("span", {}, a), h("strong", { class: cls || "" }, b));
+  const regle = () => Math.abs(versCentimes(iRegle.value) || 0);
+  const totalSuivant = () => (iSuivant.value === "regle" ? regle() : iSuivant.value === "garde" ? p.total : Math.abs(versCentimes(iAutre.value) || 0));
+  function maj() {
+    cAutre.hidden = iSuivant.value !== "autre";
+    const r = regle(), e = provisionne - r;
+    recap.replaceChildren(ligne("Provisionné à la date du prélèvement", euros(provisionne)), ligne("Réglé", euros(r)),
+      ligne(e >= 0 ? "Excédent" : "Manque", euros(Math.abs(e)), e >= 0 ? "pos" : "neg"),
+      p.total && r ? ligne("Écart avec le montant prévu", `${r >= p.total ? "+" : ""}${(((r - p.total) / p.total) * 100).toFixed(1).replace(".", ",")} %`) : null);
+    const t = totalSuivant();
+    const suiv = { ...p, total: t, report: iEcart.value === "reporter" ? e : 0 };
+    apercu.textContent = t > 0 ? `Cycle suivant : prélèvement le ${dateFr(ajouterMois(p.prelevement, p.cycle || p.nb, +p.prelevement.slice(8, 10)))} · ${euros(mensualiteProvision(suiv))} par mois.` : "";
+  }
+  for (const e of [iRegle, iAutre]) e.addEventListener("input", maj);
+  for (const e of [iEcart, iSuivant]) e.addEventListener("change", maj);
+  function valider() {
+    const r = regle(), t = totalSuivant();
+    if (!r) { erreur.textContent = "Saisissez le montant réglé."; return; }
+    if (!t) { erreur.textContent = "Saisissez le montant du cycle suivant."; return; }
+    const l = lot();
+    const nouvelleOp = p.operationId ? nouvelId("operations") : null;
+    const suivant = renouveler(p, { regle: r, provisionne, mode: iEcart.value, totalSuivant: t, nouvelleOperationId: nouvelleOp });
+    if (nouvelleOp) l.set("operations", nouvelleOp, { nom: `${p.nom} (prélèvement)`, commentaire: "Provision", date: suivant.prelevement, statut: "encours", datePointage: null, info: "", aExporter: false,
+      compteId: p.compteId, montant: -suivant.total, nature: "autre", categorieId: p.categorieId || null, aClasser: !p.categorieId, virementId: null, cree: serverTimestamp() });
+    const ech = p.echeanceId && etat.planifiees.find((x) => x.id === p.echeanceId);
+    if (ech) {
+      const dates = datesVersements(suivant);
+      l.set("planifiees", ech.id, { montant: (ech.montant < 0 ? -1 : 1) * mensualiteProvision(suivant),
+        prochaine: !ech.prochaine || ech.prochaine < suivant.premier ? suivant.premier : ech.prochaine, dateFin: dates[dates.length - 1] || null });
+    }
+    ecrireListe(liste().map((x) => (x.id === p.id ? suivant : x)), l).envoyer();
+    dialogue.close();
+  }
+  const { dialogue, formulaire } = modale(`Règlement : ${p.nom}`, h("div", {},
+    h("p", { class: "note" }, op ? "Le montant réglé est celui de l'opération de prélèvement ; modifiez-le si le règlement réel est différent." : "Aucune opération de prélèvement liée : saisissez le montant réglé."),
+    champ("Montant réglé (€)", iRegle), recap, champ("Écart", iEcart), champ("Montant du cycle suivant", iSuivant), cAutre, apercu, erreur,
+    h("div", { class: "actions" }, h("button", { type: "button", onclick: valider }, "Valider le règlement"), h("button", { type: "button", class: "sec", onclick: () => dialogue.close() }, "Annuler"))));
+  formulaire.addEventListener("submit", (e) => e.preventDefault());
+  maj();
+}
+
+// Retour au cycle précédent (annule le dernier renouvellement)
+function annulerRenouvellement(p) {
+  const dernier = (p.historique || [])[(p.historique || []).length - 1];
+  if (!dernier || !dernier.avant) return;
+  if (!confirm("Annuler le dernier renouvellement et revenir au cycle précédent ? Le prélèvement prévu du nouveau cycle est supprimé s'il n'est pas pointé.")) return;
+  const l = lot();
+  const retour = { ...p, premier: dernier.avant.premier, prelevement: dernier.avant.prelevement, total: dernier.avant.total, report: dernier.avant.report || 0,
+    operationId: dernier.avant.operationId || null, historique: p.historique.slice(0, -1) };
+  const nouvelle = p.operationId && p.operationId !== retour.operationId ? etat.operations.find((o) => o.id === p.operationId) : null;
+  if (nouvelle && nouvelle.statut === "encours") l.del("operations", nouvelle.id);
+  const ech = p.echeanceId && etat.planifiees.find((x) => x.id === p.echeanceId);
+  if (ech) { const dates = datesVersements(retour); l.set("planifiees", ech.id, { montant: (ech.montant < 0 ? -1 : 1) * mensualiteProvision(retour), dateFin: dates[dates.length - 1] || null }); }
+  ecrireListe(liste().map((x) => (x.id === p.id ? retour : x)), l).envoyer();
+}
+
 export function monter(conteneur) {
   const corps = h("div", {});
   conteneur.replaceChildren(corps);
@@ -116,8 +189,8 @@ export function monter(conteneur) {
         h("div", { class: "ligne-synthese" }, h("span", {}, "Reste à provisionner"), h("strong", {}, euros(sy.reste))),
         sy.prelevements.length ? h("div", {}, h("p", { class: "note" }, "Prélèvements à venir :"), ...sy.prelevements.map((x) => h("div", { class: "ligne-synthese" }, h("span", {}, `${dateFr(x.date)} · ${x.nom}`), h("strong", {}, euros(x.montant))))) : null));
       for (const { p, s } of sy.lignes) {
-        const pct = p.total ? Math.min(100, Math.round(100 * (s.preleve ? 100 : s.provisionne / p.total))) : 0;
-        const statut = s.preleve ? "Prélevé" : s.faits === 0 ? `Premier versement le ${dateFr(p.premier)}` : s.restants ? `Prochain versement le ${dateFr(s.prochainVersement)}` : "Provision complète";
+        const pct = p.total ? Math.max(0, Math.min(100, Math.round(100 * (s.preleve ? 100 : s.provisionne / p.total)))) : 0;
+        const statut = s.preleve ? (p.renouvelable ? "Prélevé : à renouveler" : "Prélevé") : s.faits === 0 ? `Premier versement le ${dateFr(p.premier)}` : s.restants ? `Prochain versement le ${dateFr(s.prochainVersement)}` : "Provision complète";
         noeuds.push(h("div", { class: "carte", "data-resume": `${euros(s.provisionne)} sur ${euros(p.total)}` }, h("h3", { class: "titre-carte" }, p.nom),
           h("div", { class: "barre-budget vert", role: "img", "aria-label": `${pct} % provisionné` }, h("span", { class: "reel", style: `width:${pct}%` })),
           h("div", { class: "ligne-synthese" }, h("span", {}, "Provisionné"), h("strong", {}, `${euros(s.provisionne)} sur ${euros(p.total)}`)),
@@ -125,8 +198,13 @@ export function monter(conteneur) {
           h("div", { class: "ligne-synthese" }, h("span", {}, "Prélèvement"), h("strong", {}, p.prelevement ? dateFr(p.prelevement) : "non daté")),
           s.moisAvantPrelevement != null ? h("p", { class: "note" }, s.moisAvantPrelevement <= 0 ? "Prélèvement ce mois-ci." : `Dans ${s.moisAvantPrelevement} mois.`) : null,
           h("p", { class: "note" }, `${statut} · compte : ${nomCompte(p.compteId)}${p.sourceId ? ` · versé depuis : ${nomCompte(p.sourceId)}` : ""}`),
-          h("div", { class: "actions" }, h("button", { type: "button", class: "sec", onclick: () => formProvision(p) }, "Modifier"),
-            etat.planifiees.find((x) => x.id === p.echeanceId) ? h("button", { type: "button", class: "sec", onclick: () => formPlanifiee(etat.planifiees.find((x) => x.id === p.echeanceId)) }, "Ouvrir l'échéance") : null)));
+          p.report ? h("p", { class: "note" }, `${p.report > 0 ? "Excédent" : "Manque"} reporté du cycle précédent : ${euros(Math.abs(p.report))}`) : null,
+          (p.historique || []).length ? h("p", { class: "note" }, (() => { const d = p.historique[p.historique.length - 1]; return `Dernier règlement : ${dateFr(d.date)} · ${euros(d.regle)} · ${d.ecart >= 0 ? "excédent" : "manque"} ${euros(Math.abs(d.ecart))}`; })()) : null,
+          h("div", { class: "actions" },
+            p.renouvelable && s.preleve ? h("button", { type: "button", onclick: () => formRenouvellement(p) }, "Régler et renouveler") : null,
+            h("button", { type: "button", class: "sec", onclick: () => formProvision(p) }, "Modifier"),
+            etat.planifiees.find((x) => x.id === p.echeanceId) ? h("button", { type: "button", class: "sec", onclick: () => formPlanifiee(etat.planifiees.find((x) => x.id === p.echeanceId)) }, "Ouvrir l'échéance") : null,
+            (p.historique || []).length ? h("button", { type: "button", class: "sec", onclick: () => annulerRenouvellement(p) }, "Annuler le dernier renouvellement") : null)));
       }
     }
     corps.replaceChildren(...noeuds);

@@ -584,3 +584,29 @@ details.bloc-repliable > .repli-corps { margin-top:10px; }
 main { padding-bottom:90px; }
 header { flex-wrap:wrap; gap:6px; }
 header > div { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:6px; }
+
+/* v97 : icône « à exporter », balayage des lignes, solde critique */
+.op-export { font-size:.78rem; margin-right:4px; }
+.op-balayage { position:relative; overflow:hidden; }
+.op-balayage + .op-balayage { border-top:1px solid var(--bord); }
+.op-balayage .op-ligne { position:relative; border-top:0; background:var(--carte); touch-action:pan-y; user-select:none; -webkit-user-select:none; }
+.op-balayage .op-ligne.choisie { background:var(--carte) linear-gradient(rgba(15,118,110,.12), rgba(15,118,110,.12)); }
+.op-balayage .op-ligne.annule { opacity:1; }
+.op-balayage .op-ligne.annule > * { opacity:.55; }
+.op-fond { position:absolute; inset:0; display:none; align-items:center; justify-content:space-between; padding:0 16px; color:#fff; font-weight:600; font-size:.9rem; }
+.op-balayage.en-geste .op-fond { display:flex; }
+.op-fond span { opacity:0; }
+.op-balayage.vers-droite .op-fond { background:#2563eb; }
+.op-balayage.vers-droite .fond-export { opacity:1; }
+.op-balayage.vers-gauche .op-fond { background:#dc2626; }
+.op-balayage.vers-gauche .fond-suppr { opacity:1; }
+.op-balayage.arme .op-fond span { font-size:1rem; }
+.bandeau-annuler { position:fixed; left:12px; right:88px; bottom:calc(76px + env(safe-area-inset-bottom)); z-index:8; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; border-radius:12px; background:#1f2937; color:#fff; font-size:.9rem; box-shadow:0 2px 8px rgba(0,0,0,.3); }
+.bandeau-annuler.cache { display:none; }
+.bandeau-annuler button { background:none; border:0; color:#7dd3fc; font-weight:600; padding:4px 8px; cursor:pointer; }
+/* Solde critique : zone en dessous de 0 teintée de rouge, opération qui fait basculer encadrée */
+.op-balayage.negatif .op-ligne { background:var(--carte) linear-gradient(rgba(220,38,38,.08), rgba(220,38,38,.08)); }
+.op-balayage.negatif .op-ligne.choisie { background:var(--carte) linear-gradient(rgba(15,118,110,.14), rgba(15,118,110,.14)); }
+.op-solde.neg { color:var(--neg); font-style:normal; font-weight:700; }
+.op-balayage.bascule::after { content:""; position:absolute; inset:0; border:2px solid var(--neg); pointer-events:none; z-index:2; }
+.op-alerte { color:var(--neg); font-weight:700; font-size:.78rem; white-space:normal; }

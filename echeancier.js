@@ -4,15 +4,17 @@ import { euros, versCentimes, versSaisie, dateFr, aujourdhui } from "./format.js
 import { h, modale, champ, selecteur } from "./ui.js";
 import { blocCorrections, caseSuppression, appliquerAuxOps, recaler, supprimerOps, opsNonPointees } from "./corrections.js";
 import * as vueProvisions from "./provisionsui.js";
+import { defautsCompte, exportPourSens } from "./calc.js";
+import { finDuMois } from "./vuesolde.js";
 import { NATURES } from "./operations.js";
 import { libelleCategorie } from "./recherche.js";
 
-// Crée les opérations « en cours » des échéances arrivées à terme. Sans risque de doublon : identifiants déterministes.
+// Crée les opérations « en cours » de toutes les échéances jusqu'à la fin du mois courant (dates futures du mois comprises). Sans risque de doublon : identifiants déterministes.
 // Retourne { nb, fini } ; `fini` se résout quand le serveur a confirmé (jamais hors connexion).
 export function genererEcheances() {
   if (!etat.uid) return { nb: 0, fini: Promise.resolve() };
   const ids = new Set(etat.operations.map((o) => o.id));
-  const { ecritures, nb } = ecrituresEcheances(etat.planifiees, ids, aujourdhui(), serverTimestamp());
+  const { ecritures, nb } = ecrituresEcheances(etat.planifiees, ids, finDuMois(), serverTimestamp());
   if (!ecritures.length) return { nb: 0, fini: Promise.resolve() };
   const fini = ecrireEnParallele(ecritures).catch((e) => console.error("Échéances", e));
   return { nb, fini };
@@ -91,8 +93,16 @@ export function formPlanifiee(p = null) {
   const cFraisM = champ("Frais mensuels (€)", iFraisM), cFraisU = champ("Frais uniques à la première échéance (€)", iFraisU);
   for (const e of [iSeancesOn, iTarif, iJour, iDecal, iFraisM, iFraisU, iProchaine, iFreq, iFin]) e.addEventListener(e.tagName === "SELECT" || e.type === "checkbox" || e.type === "date" ? "change" : "input", majSeances);
   const iInfo = h("input", { type: "text", value: p?.info || "" });
-  const iExport = h("input", { type: "checkbox", checked: p ? !!p.aExporter : true });
+  const iExport = h("input", { type: "checkbox", checked: p ? !!p.aExporter : exportPourSens(defautsCompte(etat.comptes.find((c) => c.id === iCompte.value)).export, +iSens.value) });
   const cExport = h("label", { class: "case" }, iExport, "Inclure dans l'export (opérations créées)");
+  if (!p) {
+    // Nouvelle planifiée : l'export suit la règle du compte et le sens, tant qu'on n'y a pas touché
+    let exportTouche = false;
+    iExport.addEventListener("change", () => { exportTouche = true; });
+    const majExport = () => { if (!exportTouche) iExport.checked = exportPourSens(defautsCompte(etat.comptes.find((c) => c.id === iCompte.value)).export, +iSens.value); };
+    iCompte.addEventListener("change", majExport);
+    iSens.addEventListener("change", majExport);
+  }
   const erreur = h("p", { class: "erreur" });
 
   const cSens = champ("Sens", iSens);
