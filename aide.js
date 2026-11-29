@@ -56,7 +56,7 @@ const GUIDES = {
     "La Projection, les budgets et les abonnements lisent cet échéancier.",
     "Provision renouvelable : coche « Renouvelable » et fixe la durée du cycle (12 mois, ou 3, 6… ; le cycle n'a pas à suivre l'année civile). Après le prélèvement, « Régler et renouveler » prépare le cycle suivant.",
     "Au règlement, indique le montant réellement réglé : l'écran calcule l'excédent ou le manque. « Reporter » lisse l'écart sur les mensualités, « Solder sur le dernier versement » le met sur le dernier versement, « Solder » le clôture. Le prélèvement prévu peut être mis à jour au montant réglé.",
-    "« Versement » : « Échéance propre » crée une échéance mensuelle ; « Dans la provision du compte commun (Duo) » suit la provision sans créer d'échéance, car le versement est déjà compris dans la provision du compte commun.",
+    "« Versement » : « Échéance propre » crée une échéance mensuelle ; « Dans la provision du compte commun (Duo) » suit la provision sans créer d'échéance, car le versement est déjà compris dans la provision du compte commun. Tu peux rattacher une ou plusieurs lignes Duo : leurs montants s'additionnent et, au renouvellement, le nouveau montant est réparti entre elles selon leur poids.",
     "« Annuler le dernier renouvellement » ramène la provision au cycle précédent."] },
   categories: { titre: "Catégories", but: "Organiser le classement de tes opérations.", points: [
     "Touche une catégorie pour la modifier : nom, icône, couleur, catégorie parente, aide-mémoire (mots qui aident à la retrouver) et classement « essentielle » ou « confort ».",

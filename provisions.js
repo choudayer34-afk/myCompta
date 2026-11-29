@@ -111,20 +111,39 @@ export function fermerLignesDuo(lignes, provId, dernierMois) {
   return { lignes: res, fermees };
 }
 
-// Lignes Duo du cycle suivant : une ligne « avis » (reporter, solder) ou des lignes mensuelles datées (dernier versement ajusté).
-export function lignesDuoCycle(p, plan, { nom, repartition, credit }) {
+// Modèles des nouvelles lignes : une par ligne Duo active à la fin du cycle, avec son poids (mensualité) pour répartir le nouveau montant.
+// `outils` : { ligneActive, mensualise } (fonctions de duo.js).
+export function modelesDuo(lignes, provId, dernierMois, { ligneActive, mensualise }) {
+  const base = (nom) => (nom || "").replace(/ \(cycle [^)]*\)(?: \([^)]*\))?$/, "");
+  return lignes.filter((l) => l.provId === provId && ligneActive(l, dernierMois)).map((l) => ({ nom: base(l.nom), mode: l.mode, credit: !!l.credit, poids: mensualise(l) }));
+}
+
+// Lignes Duo du cycle suivant : pour chaque modèle, une ligne « avis » (reporter, solder) ou des lignes mensuelles datées (dernier versement ajusté).
+// Le montant du plan est réparti entre les modèles selon leur poids ; chaque ligne garde sa répartition (prorata, 50/50…) et son indicateur crédit.
+export function lignesDuoCycle(p, plan, modeles, libelleCycle) {
   const dates = datesVersements(p);
-  const base = { mode: repartition || "prorata", credit: !!credit, echeanceId: null, provId: p.id, cycle: p.premier };
-  if (!plan.montants) return [{ ...base, nom, montant: plan.cible, periode: "avis", depuis: moisDe(dates[0]), jusqua: moisDe(dates[dates.length - 1]) }];
+  const liste = modeles.length ? modeles : [{ nom: p.nom, mode: "prorata", credit: false, poids: 1 }];
+  const somme = liste.reduce((t, x) => t + Math.max(0, x.poids || 0), 0);
+  const parts = (montant) => {
+    let reste = montant;
+    return liste.map((x, i) => { const w = somme > 0 ? Math.max(0, x.poids || 0) / somme : 1 / liste.length; const v = i === liste.length - 1 ? reste : Math.round(montant * w); reste -= v; return v; });
+  };
+  const n = plan.montants ? plan.montants.length : 1;
+  const parMois = plan.montants ? plan.montants.map(parts) : [parts(plan.cible)];   // [mois][ligne]
   const lignes = [];
-  let i = 0;
-  while (i < plan.montants.length) {
-    let j = i;
-    while (j + 1 < plan.montants.length && plan.montants[j + 1] === plan.montants[i]) j++;
-    const unique = i === 0 && j === plan.montants.length - 1;
-    if (plan.montants[i] > 0) lignes.push({ ...base, nom: unique ? nom : `${nom} (${moisDe(dates[i])}${j > i ? " à " + moisDe(dates[j]) : ""})`, montant: plan.montants[i], periode: "mensuel", depuis: moisDe(dates[i]), jusqua: moisDe(dates[j]) });
-    i = j + 1;
-  }
+  liste.forEach((m, k) => {
+    const nom = `${m.nom} (cycle ${libelleCycle})`;
+    const base = { mode: m.mode || "prorata", credit: !!m.credit, echeanceId: null, provId: p.id, cycle: p.premier };
+    if (!plan.montants) { lignes.push({ ...base, nom, montant: parMois[0][k], periode: "avis", depuis: moisDe(dates[0]), jusqua: moisDe(dates[dates.length - 1]) }); return; }
+    let i = 0;
+    while (i < n) {
+      let j = i;
+      while (j + 1 < n && parMois[j + 1][k] === parMois[i][k]) j++;
+      const unique = i === 0 && j === n - 1;
+      if (parMois[i][k] > 0) lignes.push({ ...base, nom: unique ? nom : `${nom} (${moisDe(dates[i])}${j > i ? " à " + moisDe(dates[j]) : ""})`, montant: parMois[i][k], periode: "mensuel", depuis: moisDe(dates[i]), jusqua: moisDe(dates[j]) });
+      i = j + 1;
+    }
+  });
   return lignes;
 }
 
