@@ -5,6 +5,7 @@ import { h, modale, champ, selecteur } from "./ui.js";
 import { situationProvision, syntheseProvisions, datesVersements, mensualiteProvision, provisionneAu, renouveler, ajouterMois, planVersements, phraseProvision, fermerLignesDuo, lignesDuoCycle, annulerLignesDuo, modelesDuo } from "./provisions.js";
 import { PARAMS_DEFAUT, bilanDuo, ligneActive, mensualise } from "./duo.js";
 import { aideChamp } from "./infochamp.js";
+import { VERSION } from "./version.js";
 import { suivante } from "./planning.js";
 import { blocCorrections, caseSuppression, appliquerAuxOps, recaler, supprimerOps, opsNonPointees } from "./corrections.js";
 import { formPlanifiee } from "./echeancier.js";
@@ -32,33 +33,49 @@ export function formProvision(p = null) {
   const iMode = selecteur([["propre", "Échéance propre"], ["duo", "Dans la provision du compte commun (Duo)"]], p?.mode || "propre");
   const dejaLiee = p && p.mode === "duo";
   const nomsDuo = { ...PARAMS_DEFAUT, ...((etat.reglages.find((r) => r.id === "duo")) || {}) };
-  const candidatesDuo = lignesDuo().map((x, i) => [i, x]).filter(([, x]) => !x.provId);
+  const moisCourant = aujourdhui().slice(0, 7);
+  const toutesLignes = lignesDuo().map((x, i) => [i, x]);
+  // Lignes d'anciens cycles : créées par un renouvellement précédent, ou fermées par lui (historique). Les autres sont celles du cycle en cours.
+  const fermeesAvant = new Set(p ? (p.historique || []).flatMap((e) => (e.duoFermees || []).map((f) => f.nom)) : []);
+  const ancienne = (x) => (x.cycle && x.cycle !== p.premier) || fermeesAvant.has(x.nom);
+  // Lignes retrouvées : marquées par le lien (provId) ou, si ce marqueur a été perdu, reconnues par leur nom (noms mémorisés dans la provision)
+  const noms0 = new Set(p ? p.duoNoms || [] : []);
+  const marquees = p ? toutesLignes.filter(([, x]) => x.provId === p.id && !ancienne(x)) : [];
+  const orphelines = p ? toutesLignes.filter(([, x]) => !x.provId && noms0.has(x.nom) && !ancienne(x)) : [];
+  const nbTerminees = p ? toutesLignes.filter(([, x]) => x.provId === p.id && ancienne(x)).length : 0;
+  const idsLiees = new Set([...marquees, ...orphelines].map(([i]) => i));
+  const libres = toutesLignes.filter(([i, x]) => !x.provId && !idsLiees.has(i));
   const libLigne = (x) => `${x.nom || "(sans nom)"} · ${euros(x.montant || 0)} ${x.periode === "annuel" ? "/an" : x.periode === "avis" ? "avis" : "/mois"}`;
-  const casesLignes = candidatesDuo.map(([i, x]) => { const c = h("input", { type: "checkbox" }); c.dataset.index = String(i); return { c, node: h("label", { class: "case" }, c, libLigne(x)) }; });
-  const iNouvelle = h("input", { type: "checkbox", checked: !dejaLiee && !candidatesDuo.length ? true : null });
+  // Une case par ligne Duo : cochée = rattachée à cette provision (décocher détache la ligne)
+  const casesLignes = [...marquees.map(([i, x]) => ({ i, x, lie: true, orpheline: false })), ...orphelines.map(([i, x]) => ({ i, x, lie: true, orpheline: true })), ...libres.map(([i, x]) => ({ i, x, lie: false, orpheline: false }))].map((e) => {
+    const c = h("input", { type: "checkbox", checked: e.lie ? true : null });
+    return { ...e, c, node: h("label", { class: "case" }, c, libLigne(e.x) + (e.lie ? " · rattachée" : "")) };
+  });
+  const iNouvelle = h("input", { type: "checkbox", checked: !dejaLiee && !libres.length ? true : null });
   const iRepart = selecteur([["prorata", "Prorata des salaires"], ["5050", "50/50"], ["chr", "100 % " + nomsDuo.nomChr], ["ale", "100 % " + nomsDuo.nomAle]], "prorata");
   const indiceLignes = h("p", { class: "note" });
   const zoneDuo = h("div", {},
-    dejaLiee ? h("p", { class: "note" }, "Cette provision est suivie dans les lignes de « Provision du compte commun » (Duo). Tu peux en rattacher d'autres ci-dessous.") : null,
+    dejaLiee ? h("p", { class: "note" }, "Cette provision est suivie dans les lignes de « Provision du compte commun » (Duo). Les lignes rattachées sont cochées ; décoche une ligne pour la détacher, coche-en d'autres pour les rattacher.") : null,
+    dejaLiee ? h("p", { class: "note" }, casesLignes.some((e) => e.lie) ? `Lignes rattachées : ${casesLignes.filter((e) => e.lie).map((e) => e.x.nom || "(sans nom)").join(", ")}.` : `Aucune ligne rattachée trouvée dans Duo : coche celles à rattacher ci-dessous. (application ${VERSION})`) : null,
     h("p", { class: "note" }, "Rattache une ou plusieurs lignes de la provision du compte commun : leurs montants s'additionnent."),
-    ...(casesLignes.length ? casesLignes.map((x) => x.node) : [h("p", { class: "vide" }, "Aucune ligne libre dans le tableau Duo.")]),
+    ...(casesLignes.length ? casesLignes.map((x) => x.node) : [h("p", { class: "vide" }, "Aucune ligne dans le tableau Duo.")]),
+    nbTerminees ? h("p", { class: "note" }, `${nbTerminees} ligne(s) de cycles terminés restent dans Duo pour l'historique.`) : null,
     dejaLiee ? null : h("label", { class: "case" }, iNouvelle, "Créer une nouvelle ligne pour cette provision"),
     dejaLiee ? null : champ("Répartition de la nouvelle ligne", iRepart),
     indiceLignes,
     h("p", { class: "note" }, "Aucune échéance mensuelle n'est créée : le versement est déjà dans la provision du compte commun. Le prélèvement prévu reste créé si la case ci-dessous est cochée."));
-  // Cohérence entre les lignes rattachées et la mensualité de la provision (appelée seulement après l'initialisation du formulaire)
+  // Cohérence entre les lignes cochées et la mensualité de la provision (appelée après l'initialisation du formulaire)
   const majIndiceLignes = () => {
-    const coches = casesLignes.filter((x) => x.c.checked).map((x) => lignesDuo()[+x.c.dataset.index]);
-    const deja = p ? lignesDuo().filter((x) => x.provId === p.id && ligneActive(x, aujourdhui().slice(0, 7))) : [];
-    const toutes = [...deja, ...coches];
+    const toutes = casesLignes.filter((e) => e.c.checked).map((e) => e.x);
     if (!toutes.length) { indiceLignes.textContent = ""; return; }
     const mensuel = toutes.reduce((t, x) => t + mensualise(x), 0);
     const c = courant();
     const attendu = c.nb ? Math.round(c.total / c.nb) : 0;
     indiceLignes.textContent = `Lignes rattachées : ${euros(mensuel)} par mois au total. Provision : ${euros(attendu)} par mois${Math.abs(mensuel - attendu) > 1 ? " : écart à vérifier." : " : cohérent."}`;
   };
-  for (const x of casesLignes) x.c.addEventListener("change", () => majIndiceLignes());
+  for (const e of casesLignes) e.c.addEventListener("change", () => majIndiceLignes());
   for (const e of [iTotal, iNb]) e.addEventListener("input", () => majIndiceLignes());
+  queueMicrotask(majIndiceLignes);
   const majMode = () => { zoneDuo.hidden = iMode.value !== "duo"; cSource.hidden = iMode.value === "duo"; };
   iMode.addEventListener("change", majMode);
   majMode();
@@ -113,7 +130,7 @@ export function formProvision(p = null) {
     if (iSource.value && iSource.value === iCompte.value) { erreur.textContent = "Choisissez deux comptes différents."; return; }
     const nom = iNom.value.trim();
     const fiche = { id: p?.id || nouvelId("reglages"), nom, total: c.total, nb: c.nb, premier: c.premier, prelevement: iPrelev.value, compteId: iCompte.value, sourceId: iSource.value || null,
-      categorieId: iCat.value || null, echeanceId: p?.echeanceId || null, operationId: p?.operationId || null,
+      categorieId: iCat.value || null, echeanceId: p?.echeanceId || null, operationId: p?.operationId || null, duoNoms: p?.duoNoms || [],
       renouvelable: iRenouv.checked, cycle: Math.floor(Number(iCycle.value)) || c.nb, report: p?.report || 0, historique: p?.historique || [], versements: p?.versements || null,
       mode: iMode.value };
     const l = lot();
@@ -121,12 +138,16 @@ export function formProvision(p = null) {
     if (duo) {
       const lignesD = lignesDuo();
       let touche = false;
-      for (const x of casesLignes) if (x.c.checked) { lignesD[+x.c.dataset.index] = { ...lignesD[+x.c.dataset.index], provId: fiche.id }; touche = true; }
-      if (!dejaLiee && (iNouvelle.checked || !touche)) {
+      for (const e of casesLignes) {
+        if (e.c.checked && (!e.lie || e.orpheline)) { lignesD[e.i] = { ...lignesD[e.i], provId: fiche.id }; touche = true; }
+        else if (!e.c.checked && e.lie && !e.orpheline) { lignesD[e.i] = { ...lignesD[e.i], provId: null }; touche = true; }
+      }
+      if (!dejaLiee && (iNouvelle.checked || !lignesD.some((x) => x.provId === fiche.id))) {
         const dd = datesVersements(fiche);
         lignesD.push({ nom, montant: fiche.total, periode: "avis", mode: iRepart.value, credit: false, depuis: dd[0].slice(0, 7), jusqua: dd[dd.length - 1].slice(0, 7), echeanceId: null, provId: fiche.id });
         touche = true;
       }
+      fiche.duoNoms = lignesD.filter((x) => x.provId === fiche.id && !(x.cycle && x.cycle !== fiche.premier)).map((x) => x.nom);
       if (touche) l.set("reglages", "duo", { lignes: lignesD });
     }
     if (iCreer.checked && !duo) {
@@ -164,7 +185,7 @@ function partsDuo(p) {
   const P = { ...PARAMS_DEFAUT, ...((etat.reglages.find((r) => r.id === "duo")) || {}) };
   const b = bilanDuo({ params: P, chrPartagees: 0, mois: aujourdhui().slice(0, 7) });
   const ls = b.lignes.filter((x) => x.provId === p.id);
-  return ls.length ? { nomChr: P.nomChr, nomAle: P.nomAle, chr: ls.reduce((t, x) => t + x.chr, 0), ale: ls.reduce((t, x) => t + x.ale, 0) } : null;
+  return ls.length ? { noms: ls.map((x) => x.nom), nomChr: P.nomChr, nomAle: P.nomAle, chr: ls.reduce((t, x) => t + x.chr, 0), ale: ls.reduce((t, x) => t + x.ale, 0) } : null;
 }
 
 // Règlement et renouvellement : écart entre le provisionné et le montant réellement réglé, report ou ajustement, montant du cycle suivant.
@@ -232,6 +253,8 @@ function formRenouvellement(p) {
       const nouvelles = lignesDuoCycle(suivant, plan, modeles, a1 === a2 ? a1 : a1 + "-" + a2);
       l.set("reglages", "duo", { lignes: [...res.lignes, ...nouvelles] });
       entree.duoFermees = res.fermees;
+      entree.avant.duoNoms = p.duoNoms || [];
+      suivant.duoNoms = [...new Set(nouvelles.map((x) => x.nom))];
     } else {
       const ech = p.echeanceId && etat.planifiees.find((x) => x.id === p.echeanceId);
       if (ech) {
@@ -271,7 +294,7 @@ function annulerRenouvellement(p) {
   if (!confirm("Annuler le dernier renouvellement et revenir au cycle précédent ? Le prélèvement prévu du nouveau cycle est supprimé s'il n'est pas pointé. Un montant de prélèvement déjà corrigé reste tel quel.")) return;
   const l = lot();
   const retour = { ...p, premier: dernier.avant.premier, prelevement: dernier.avant.prelevement, total: dernier.avant.total, report: dernier.avant.report || 0,
-    versements: dernier.avant.versements || null, operationId: dernier.avant.operationId || null, historique: p.historique.slice(0, -1) };
+    versements: dernier.avant.versements || null, operationId: dernier.avant.operationId || null, duoNoms: dernier.avant.duoNoms || p.duoNoms || [], historique: p.historique.slice(0, -1) };
   const nouvelle = p.operationId && p.operationId !== retour.operationId ? etat.operations.find((o) => o.id === p.operationId) : null;
   if (nouvelle && nouvelle.statut === "encours") l.del("operations", nouvelle.id);
   if (p.mode === "duo") l.set("reglages", "duo", { lignes: annulerLignesDuo(lignesDuo(), p.id, p.premier, dernier.duoFermees || []) });
@@ -310,7 +333,7 @@ export function monter(conteneur) {
           h("div", { class: "ligne-synthese" }, h("span", {}, "Prélèvement"), h("strong", {}, p.prelevement ? dateFr(p.prelevement) : "non daté")),
           s.moisAvantPrelevement != null ? h("p", { class: "note" }, s.moisAvantPrelevement <= 0 ? "Prélèvement ce mois-ci." : `Dans ${s.moisAvantPrelevement} mois.`) : null,
           h("p", { class: "note" }, `${statut} · compte : ${nomCompte(p.compteId)}${p.sourceId ? ` · versé depuis : ${nomCompte(p.sourceId)}` : ""}`),
-          p.mode === "duo" ? h("p", { class: "note" }, (() => { const d = partsDuo(p); return d ? `Provision du compte commun, ce mois-ci : ${d.nomChr} ${euros(d.chr)} · ${d.nomAle} ${euros(d.ale)}` : "Provision du compte commun (aucune ligne active ce mois-ci)"; })()) : null,
+          p.mode === "duo" ? h("p", { class: "note" }, (() => { const d = partsDuo(p); return d ? `Provision du compte commun (${d.noms.join(", ")}), ce mois-ci : ${d.nomChr} ${euros(d.chr)} · ${d.nomAle} ${euros(d.ale)}` : `Provision du compte commun : aucune ligne rattachée n'est active ce mois-ci${(p.duoNoms || []).length ? " (" + p.duoNoms.join(", ") + ")" : ""}`; })()) : null,
           p.versements && p.versements.length && p.versements[p.versements.length - 1] !== p.versements[0] ? h("p", { class: "note" }, `Dernier versement ajusté : ${euros(p.versements[p.versements.length - 1])}`) : null,
           p.report ? h("p", { class: "note" }, `${p.report > 0 ? "Excédent" : "Manque"} reporté du cycle précédent : ${euros(Math.abs(p.report))}`) : null,
           (p.historique || []).length ? h("p", { class: "note" }, (() => { const d = p.historique[p.historique.length - 1]; return `Dernier règlement : ${dateFr(d.date)} · ${euros(d.regle)} · ${d.ecart >= 0 ? "excédent" : "manque"} ${euros(Math.abs(d.ecart))}`; })()) : null,
