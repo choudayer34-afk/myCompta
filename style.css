@@ -610,3 +610,6 @@ header > div { display:flex; flex-wrap:wrap; justify-content:flex-end; align-ite
 .op-solde.neg { color:var(--neg); font-style:normal; font-weight:700; }
 .op-balayage.bascule::after { content:""; position:absolute; inset:0; border:2px solid var(--neg); pointer-events:none; z-index:2; }
 .op-alerte { color:var(--neg); font-weight:700; font-size:.78rem; white-space:normal; }
+
+/* v98 : lignes Duo suivies par une provision */
+.table-provision tr.ligne-suivie td:nth-child(2) input { border-left:3px solid var(--accent); }

@@ -144,7 +144,7 @@ function formLignes() {
         });
       }
       const avecPeriode = x.depuis || x.jusqua || x.echeanceId || x._ech;
-      return h("tr", {}, h("td", { class: "centre" }, cr), h("td", {}, nom), h("td", {}, mt), h("td", {}, per), h("td", {}, mode),
+      return h("tr", { class: x.provId ? "ligne-suivie" : "", title: x.provId ? "Suivie dans Provisions (Échéances)" : null }, h("td", { class: "centre" }, cr), h("td", {}, nom), h("td", {}, mt), h("td", {}, per), h("td", {}, mode),
         h("td", { class: "actions-ligne" }, h("button", { type: "button", class: "sec" + (avecPeriode ? " actif-filtre" : ""), title: "Période et échéance", "aria-label": "Période et échéance", onclick: () => ouvrirPanneau(i) }, "📅"),
           h("button", { type: "button", class: "sec", "aria-label": "Retirer cette ligne", onclick: () => { lignes.splice(i, 1); panneauIndex = -1; panneau.replaceChildren(); dessiner(); } }, "✕")));
     }));
@@ -237,7 +237,7 @@ function formLignes() {
       }
     }
     l.set("reglages", "duo", { lignes: gardees.map((x) => ({ nom: (x.nom || "").trim(), montant: x.montant || 0, periode: x.periode || "mensuel", mode: x.mode || "prorata", credit: !!x.credit,
-      depuis: x.depuis || "", jusqua: x.jusqua || "", echeanceId: x.echeanceId || null })) });
+      depuis: x.depuis || "", jusqua: x.jusqua || "", echeanceId: x.echeanceId || null, provId: x.provId || null, cycle: x.cycle || "" })) });
     l.envoyer(); dialogue.close();
   });
 }

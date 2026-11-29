@@ -3,7 +3,9 @@
 import { suivante } from "./planning.js";
 
 // Mensualité = (total − report) ÷ nombre de mois ; `report` = excédent (+) ou manque (−) reporté du cycle précédent.
-export const mensualiteProvision = (p) => (p.nb > 0 ? Math.round(((p.total || 0) - (p.report || 0)) / p.nb) : 0);
+// `versements` (facultatif) : montants prévus mois par mois quand le dernier versement est ajusté.
+export const mensualiteProvision = (p) => (p.versements && p.versements.length ? p.versements[0] : p.nb > 0 ? Math.round(((p.total || 0) - (p.report || 0)) / p.nb) : 0);
+const cumulPlan = (p, faits, m) => (p.versements && p.versements.length ? p.versements.slice(0, faits).reduce((s, x) => s + x, 0) : faits * m);
 
 // Ajoute n mois à une date AAAA-MM-JJ ; `ancre` = jour voulu (ramené au dernier jour si le mois est plus court).
 export function ajouterMois(date, n, ancre) {
@@ -30,7 +32,7 @@ export function situationProvision(p, aujourdhui) {
   const dates = datesVersements(p);
   const m = mensualiteProvision(p);
   const faits = dates.filter((d) => d <= aujourdhui).length;
-  const provisionne = Math.min(p.total || 0, (p.report || 0) + faits * m);
+  const provisionne = Math.min(p.total || 0, (p.report || 0) + cumulPlan(p, faits, m));
   const preleve = !!p.prelevement && p.prelevement <= aujourdhui;
   return { mensuel: m, nb: dates.length, faits, restants: dates.length - faits, provisionne: preleve ? 0 : provisionne,
     reste: preleve ? 0 : Math.max(0, (p.total || 0) - provisionne), prochainVersement: dates.find((d) => d > aujourdhui) || null,
@@ -55,20 +57,81 @@ export function syntheseProvisions(liste, aujourdhui) {
 // Provisionné « théorique » à une date, sans tenir compte du prélèvement (sert au règlement).
 export function provisionneAu(p, jour) {
   const m = mensualiteProvision(p);
-  return Math.min(p.total || 0, (p.report || 0) + datesVersements(p).filter((d) => d <= jour).length * m);
+  const faits = datesVersements(p).filter((d) => d <= jour).length;
+  return Math.min(p.total || 0, (p.report || 0) + cumulPlan(p, faits, m));
 }
 
-// Renouvelle une provision après son prélèvement : décale les dates d'un cycle, fixe le montant et le report du cycle suivant.
-// mode : « reporter » (l'écart est reporté) ou « solder » (on repart de zéro).
-export function renouveler(p, { regle, provisionne, mode, totalSuivant, nouvelleOperationId }) {
+// Plan des versements du cycle suivant (centimes). `ecart` = provisionné − réglé (excédent > 0, manque < 0).
+// - reporter : l'écart est lissé sur toutes les mensualités (versements = null, `cible` à répartir) ;
+// - dernier  : mensualités régulières, le dernier versement (ou les derniers, jusqu'à `maxMois`) absorbe l'écart ;
+// - solder   : l'écart est clos, le cycle repart du total.
+export function planVersements({ total, ecart, mode, nb, maxMois }) {
+  const n = Math.max(1, nb);
+  if (mode === "dernier") {
+    const m0 = Math.round(total / n);
+    const cible = Math.max(0, total - ecart);
+    const montants = Array(n).fill(m0);
+    let adj = cible - m0 * n;
+    if (adj >= 0) montants[n - 1] += adj;
+    else for (let i = n - 1; i >= Math.max(0, n - (maxMois || n)) && adj < 0; i--) { const r = Math.min(montants[i], -adj); montants[i] -= r; adj += r; }
+    return { montants, report: ecart, cible };
+  }
+  if (mode === "reporter") return { montants: null, report: ecart, cible: Math.max(0, total - ecart) };
+  return { montants: null, report: 0, cible: total };
+}
+
+// Renouvelle une provision après son prélèvement : décale les dates d'un cycle, fixe le montant et le plan du cycle suivant.
+// Retourne { suivant, plan }.
+export function renouveler(p, { regle, provisionne, mode, totalSuivant, nouvelleOperationId, maxMois }) {
   const cycle = p.cycle || p.nb;
   const ecart = provisionne - regle;
-  return {
-    ...p, total: totalSuivant, report: mode === "reporter" ? ecart : 0,
+  const plan = planVersements({ total: totalSuivant, ecart, mode, nb: p.nb, maxMois });
+  const suivant = {
+    ...p, total: totalSuivant, report: plan.report, versements: plan.montants,
     premier: ajouterMois(p.premier, cycle, +p.premier.slice(8, 10)),
     prelevement: ajouterMois(p.prelevement, cycle, +p.prelevement.slice(8, 10)),
     operationId: nouvelleOperationId || null,
     historique: [...(p.historique || []), { date: p.prelevement, regle, provisionne, ecart, mode,
-      avant: { premier: p.premier, prelevement: p.prelevement, total: p.total, report: p.report || 0, operationId: p.operationId || null } }]
+      avant: { premier: p.premier, prelevement: p.prelevement, total: p.total, report: p.report || 0, operationId: p.operationId || null, versements: p.versements || null } }]
   };
+  return { suivant, plan };
+}
+
+// ---- Provision du compte commun (Duo) : les lignes sont datées, l'historique n'est jamais modifié ----
+const moisDe = (date) => date.slice(0, 7);
+
+// Ferme les lignes Duo suivies par la provision : fin au dernier mois du cycle (sauf si déjà terminées avant).
+export function fermerLignesDuo(lignes, provId, dernierMois) {
+  const fermees = [];
+  const res = lignes.map((l) => {
+    if (l.provId !== provId || (l.jusqua && l.jusqua <= dernierMois)) return l;
+    fermees.push({ nom: l.nom, jusquaAvant: l.jusqua || "" });
+    return { ...l, jusqua: dernierMois };
+  });
+  return { lignes: res, fermees };
+}
+
+// Lignes Duo du cycle suivant : une ligne « avis » (reporter, solder) ou des lignes mensuelles datées (dernier versement ajusté).
+export function lignesDuoCycle(p, plan, { nom, repartition, credit }) {
+  const dates = datesVersements(p);
+  const base = { mode: repartition || "prorata", credit: !!credit, echeanceId: null, provId: p.id, cycle: p.premier };
+  if (!plan.montants) return [{ ...base, nom, montant: plan.cible, periode: "avis", depuis: moisDe(dates[0]), jusqua: moisDe(dates[dates.length - 1]) }];
+  const lignes = [];
+  let i = 0;
+  while (i < plan.montants.length) {
+    let j = i;
+    while (j + 1 < plan.montants.length && plan.montants[j + 1] === plan.montants[i]) j++;
+    const unique = i === 0 && j === plan.montants.length - 1;
+    if (plan.montants[i] > 0) lignes.push({ ...base, nom: unique ? nom : `${nom} (${moisDe(dates[i])}${j > i ? " à " + moisDe(dates[j]) : ""})`, montant: plan.montants[i], periode: "mensuel", depuis: moisDe(dates[i]), jusqua: moisDe(dates[j]) });
+    i = j + 1;
+  }
+  return lignes;
+}
+
+// Annule un renouvellement : retire les lignes du cycle ajouté et rouvre celles qui avaient été fermées.
+export function annulerLignesDuo(lignes, provId, cyclePremier, fermees) {
+  return lignes.filter((l) => !(l.provId === provId && l.cycle === cyclePremier)).map((l) => {
+    const f = l.provId === provId && fermees.find((x) => x.nom === l.nom);
+    return f ? { ...l, jusqua: f.jusquaAvant || "" } : l;
+  });
 }
