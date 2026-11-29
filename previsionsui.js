@@ -34,8 +34,11 @@ export function formProvision(p = null) {
   const nomsDuo = { ...PARAMS_DEFAUT, ...((etat.reglages.find((r) => r.id === "duo")) || {}) };
   const moisCourant = aujourdhui().slice(0, 7);
   const toutesLignes = lignesDuo().map((x, i) => [i, x]);
-  const lieesActives = p ? toutesLignes.filter(([, x]) => x.provId === p.id && (!x.jusqua || x.jusqua >= moisCourant)) : [];
-  const nbTerminees = p ? toutesLignes.filter(([, x]) => x.provId === p.id && x.jusqua && x.jusqua < moisCourant).length : 0;
+  // Lignes d'anciens cycles : créées par un renouvellement précédent, ou fermées par lui (historique). Les autres sont celles du cycle en cours.
+  const fermeesAvant = new Set(p ? (p.historique || []).flatMap((e) => (e.duoFermees || []).map((f) => f.nom)) : []);
+  const ancienne = (x) => (x.cycle && x.cycle !== p.premier) || fermeesAvant.has(x.nom);
+  const lieesActives = p ? toutesLignes.filter(([, x]) => x.provId === p.id && !ancienne(x)) : [];
+  const nbTerminees = p ? toutesLignes.filter(([, x]) => x.provId === p.id && ancienne(x)).length : 0;
   const libres = toutesLignes.filter(([, x]) => !x.provId);
   const libLigne = (x) => `${x.nom || "(sans nom)"} · ${euros(x.montant || 0)} ${x.periode === "annuel" ? "/an" : x.periode === "avis" ? "avis" : "/mois"}`;
   // Une case par ligne Duo : cochée = rattachée à cette provision (décocher détache la ligne)
