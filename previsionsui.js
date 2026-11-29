@@ -1,206 +1,337 @@
-// Écran « Projection » : capacité d'épargne, projection du solde, simulation, objectifs, rythme du mois.
-import { etat, pret, lot } from "./store.js";
-import { euros, dateFr, aujourdhui } from "./format.js";
-import { h, selecteur } from "./ui.js";
-import { comptesSuivis } from "./budgets.js";
-import { soldeCompte, partCompte } from "./calc.js";
-import { projection, moyennesCategories, objectifsEpargne, rythmeDuMois, historiqueSolde, penteSolde } from "./previsions.js";
-import { detecterAbonnements } from "./economies.js";
+// Onglet « Provisions » des Budgets : combien je mets de côté, où j'en suis, quand l'avis sera prélevé.
+import { etat, pret, lot, nouvelId, serverTimestamp, categoriesTriees, comparerComptes } from "./store.js";
+import { euros, versCentimes, versSaisie, aujourdhui, dateFr } from "./format.js";
+import { h, modale, champ, selecteur } from "./ui.js";
+import { situationProvision, syntheseProvisions, datesVersements, mensualiteProvision, provisionneAu, renouveler, ajouterMois, planVersements, phraseProvision, fermerLignesDuo, lignesDuoCycle, annulerLignesDuo, modelesDuo } from "./provisions.js";
+import { PARAMS_DEFAUT, bilanDuo, ligneActive, mensualise } from "./duo.js";
+import { aideChamp } from "./infochamp.js";
+import { suivante } from "./planning.js";
+import { blocCorrections, caseSuppression, appliquerAuxOps, recaler, supprimerOps, opsNonPointees } from "./corrections.js";
+import { formPlanifiee } from "./echeancier.js";
 
-const SVG = "http://www.w3.org/2000/svg";
-const s = (tag, attrs = {}, ...enfants) => {
-  const e = document.createElementNS(SVG, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  enfants.forEach((c) => c != null && e.append(c));
-  return e;
-};
-const MOIS = ["jan", "fév", "mar", "avr", "mai", "jun", "jul", "aoû", "sep", "oct", "nov", "déc"];
-const moisCourt = (ym) => MOIS[+ym.slice(5, 7) - 1];
-const moisLong = (ym) => new Date(ym + "-01T12:00:00").toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
-const k = (c) => { const e = Math.abs(c) / 100; return (c < 0 ? "-" : "") + (e >= 1000 ? (e / 1000).toFixed(e >= 10000 ? 0 : 1).replace(".", ",") + " k" : Math.round(e)); };
+const liste = () => ((etat.reglages.find((r) => r.id === "provisions") || {}).liste || []);
+const nomCompte = (id) => { const c = etat.comptes.find((x) => x.id === id); return c ? c.nom : "compte inconnu"; };
+const lignesDuo = () => (((etat.reglages.find((r) => r.id === "duo")) || {}).lignes || []).map((x) => ({ ...x }));
+const ecrireListe = (nouvelle, l = lot()) => { l.set("reglages", "provisions", { liste: nouvelle }); return l; };
 
-// Graduations « rondes » pour l'axe vertical
-function graduations(min, max, n = 4) {
-  const brut = (max - min) / n || 1;
-  const p = 10 ** Math.floor(Math.log10(brut));
-  const pas = [1, 2, 2.5, 5, 10].map((m) => m * p).find((x) => x >= brut) || 10 * p;
-  const debut = Math.floor(min / pas) * pas;
-  const t = [];
-  for (let v = debut; ; v += pas) { t.push(v); if (v >= max - pas * 0.001) break; }
-  return t;
+// Provision à l'origine d'une échéance (ou null).
+export const provisionDeEcheance = (echeanceId) => (echeanceId ? liste().find((x) => x.echeanceId === echeanceId) || null : null);
+
+export function formProvision(p = null) {
+  const comptes = etat.comptes.filter((c) => !c.archive || c.id === p?.compteId).sort(comparerComptes);
+  const optComptes = comptes.map((c) => [c.id, c.nom]);
+  const iNom = h("input", { type: "text", required: true, value: p?.nom || "", placeholder: "Ex. Assurance habitation 2027" });
+  const iTotal = h("input", { type: "text", inputmode: "decimal", required: true, value: p ? versSaisie(p.total) : "", placeholder: "1200,00" });
+  const iNb = h("input", { type: "number", min: "1", max: "120", required: true, value: p?.nb || 12 });
+  const iPremier = h("input", { type: "date", required: true, value: p?.premier || aujourdhui() });
+  const iPrelev = h("input", { type: "date", required: true, value: p?.prelevement || "" });
+  const iCompte = selecteur(optComptes, p?.compteId || (comptes[0] || {}).id);
+  const iSource = selecteur([["", "Aucun : le versement est une recette du compte"], ...optComptes], p?.sourceId || "");
+  const cSource = champ("Versement depuis le compte (facultatif)", iSource);
+  // Versement : échéance propre, ou ligne de la provision du compte commun (Duo)
+  const iMode = selecteur([["propre", "Échéance propre"], ["duo", "Dans la provision du compte commun (Duo)"]], p?.mode || "propre");
+  const dejaLiee = p && p.mode === "duo";
+  const nomsDuo = { ...PARAMS_DEFAUT, ...((etat.reglages.find((r) => r.id === "duo")) || {}) };
+  const moisCourant = aujourdhui().slice(0, 7);
+  const toutesLignes = lignesDuo().map((x, i) => [i, x]);
+  const lieesActives = p ? toutesLignes.filter(([, x]) => x.provId === p.id && (!x.jusqua || x.jusqua >= moisCourant)) : [];
+  const nbTerminees = p ? toutesLignes.filter(([, x]) => x.provId === p.id && x.jusqua && x.jusqua < moisCourant).length : 0;
+  const libres = toutesLignes.filter(([, x]) => !x.provId);
+  const libLigne = (x) => `${x.nom || "(sans nom)"} · ${euros(x.montant || 0)} ${x.periode === "annuel" ? "/an" : x.periode === "avis" ? "avis" : "/mois"}`;
+  // Une case par ligne Duo : cochée = rattachée à cette provision (décocher détache la ligne)
+  const casesLignes = [...lieesActives.map(([i, x]) => ({ i, x, lie: true })), ...libres.map(([i, x]) => ({ i, x, lie: false }))].map((e) => {
+    const c = h("input", { type: "checkbox", checked: e.lie ? true : null });
+    return { ...e, c, node: h("label", { class: "case" }, c, libLigne(e.x) + (e.lie ? " · rattachée" : "")) };
+  });
+  const iNouvelle = h("input", { type: "checkbox", checked: !dejaLiee && !libres.length ? true : null });
+  const iRepart = selecteur([["prorata", "Prorata des salaires"], ["5050", "50/50"], ["chr", "100 % " + nomsDuo.nomChr], ["ale", "100 % " + nomsDuo.nomAle]], "prorata");
+  const indiceLignes = h("p", { class: "note" });
+  const zoneDuo = h("div", {},
+    dejaLiee ? h("p", { class: "note" }, "Cette provision est suivie dans les lignes de « Provision du compte commun » (Duo). Les lignes rattachées sont cochées ; décoche une ligne pour la détacher, coche-en d'autres pour les rattacher.") : null,
+    h("p", { class: "note" }, "Rattache une ou plusieurs lignes de la provision du compte commun : leurs montants s'additionnent."),
+    ...(casesLignes.length ? casesLignes.map((x) => x.node) : [h("p", { class: "vide" }, "Aucune ligne dans le tableau Duo.")]),
+    nbTerminees ? h("p", { class: "note" }, `${nbTerminees} ligne(s) de cycles terminés restent dans Duo pour l'historique.`) : null,
+    dejaLiee ? null : h("label", { class: "case" }, iNouvelle, "Créer une nouvelle ligne pour cette provision"),
+    dejaLiee ? null : champ("Répartition de la nouvelle ligne", iRepart),
+    indiceLignes,
+    h("p", { class: "note" }, "Aucune échéance mensuelle n'est créée : le versement est déjà dans la provision du compte commun. Le prélèvement prévu reste créé si la case ci-dessous est cochée."));
+  // Cohérence entre les lignes cochées et la mensualité de la provision (appelée après l'initialisation du formulaire)
+  const majIndiceLignes = () => {
+    const toutes = casesLignes.filter((e) => e.c.checked).map((e) => e.x);
+    if (!toutes.length) { indiceLignes.textContent = ""; return; }
+    const mensuel = toutes.reduce((t, x) => t + mensualise(x), 0);
+    const c = courant();
+    const attendu = c.nb ? Math.round(c.total / c.nb) : 0;
+    indiceLignes.textContent = `Lignes rattachées : ${euros(mensuel)} par mois au total. Provision : ${euros(attendu)} par mois${Math.abs(mensuel - attendu) > 1 ? " : écart à vérifier." : " : cohérent."}`;
+  };
+  for (const e of casesLignes) e.c.addEventListener("change", () => majIndiceLignes());
+  for (const e of [iTotal, iNb]) e.addEventListener("input", () => majIndiceLignes());
+  queueMicrotask(majIndiceLignes);
+  const majMode = () => { zoneDuo.hidden = iMode.value !== "duo"; cSource.hidden = iMode.value === "duo"; };
+  iMode.addEventListener("change", majMode);
+  majMode();
+  const iCat = selecteur([["", "— aucune —"], ...categoriesTriees(false, p?.categorieId).map((c) => [c.id, c.libelle])], p?.categorieId || "");
+  const iCreer = h("input", { type: "checkbox", checked: p ? !!(p.echeanceId || p.operationId) : true });
+  const iRenouv = h("input", { type: "checkbox", checked: p ? !!p.renouvelable : false });
+  const iCycle = h("input", { type: "number", min: "1", max: "120", value: p?.cycle || p?.nb || 12 });
+  const indice = h("p", { class: "note" });
+  const erreur = h("p", { class: "erreur" });
+  const courant = () => ({ total: Math.abs(versCentimes(iTotal.value) || 0), nb: Math.floor(Number(iNb.value)) || 0, premier: iPremier.value });
+  function aff() {
+    const c = courant();
+    const m = mensualiteProvision(c);
+    const d = c.nb && c.premier ? datesVersements(c) : [];
+    indice.textContent = m && d.length ? `${euros(m)} par mois du ${dateFr(d[0])} au ${dateFr(d[d.length - 1])}.` + (c.total - m * c.nb ? ` Écart d'arrondi : ${euros(c.total - m * c.nb)}.` : "") : "";
+    if (!p && !iPrelev.value && d.length) iPrelev.placeholder = dateFr(suivante(d[d.length - 1], "mensuel", +c.premier.slice(8, 10)));
+  }
+  for (const e of [iTotal, iNb, iPremier]) e.addEventListener("input", aff);
+  aff();
+  const corr = p && p.echeanceId ? blocCorrections(p.echeanceId) : { noeud: null, valeurs: () => ({}) };
+  const supp = p && p.echeanceId ? caseSuppression(p.echeanceId) : { noeud: null, coche: () => false, ops: [], nb: 0 };
+  const opPrelev = p && p.operationId ? etat.operations.find((o) => o.id === p.operationId && o.statut === "encours") : null;
+  const casePrelev = opPrelev ? h("label", { class: "case" }, h("input", { type: "checkbox", id: "supp-prelev" }), "Supprimer aussi le prélèvement prévu (non pointé)") : null;
+  const actions = h("div", { class: "actions" }, h("button", { type: "submit" }, "Enregistrer"),
+    h("button", { type: "button", class: "sec", onclick: () => dialogue.close() }, "Annuler"),
+    p && h("button", { type: "button", class: "danger", onclick: () => {
+      const avecVersements = supp.coche(), avecPrelev = !!(casePrelev && casePrelev.querySelector("input").checked);
+      if (!confirm("Supprimer cette provision ? L'échéance mensuelle est supprimée." + (avecVersements || avecPrelev ? " Les opérations non pointées cochées sont supprimées aussi." : " Les opérations déjà créées et le prélèvement prévu sont conservés."))) return;
+      const l = lot();
+      if (p.echeanceId) l.del("planifiees", p.echeanceId);
+      if (p.mode === "duo") l.set("reglages", "duo", { lignes: lignesDuo().map((x) => (x.provId === p.id ? { ...x, provId: null } : x)) });
+      if (avecVersements) supprimerOps(l, supp.ops);
+      if (avecPrelev) l.del("operations", p.operationId);
+      ecrireListe(liste().filter((x) => x.id !== p.id), l).envoyer();
+      dialogue.close();
+    } }, "Supprimer"));
+  const { dialogue, formulaire } = modale(p ? "Provision" : "Nouvelle provision", [
+    champ("Nom", iNom), champ("Total de l'avis (€)", iTotal), champ("Nombre de mois de versement", iNb),
+    champ("Premier versement", iPremier), indice, champ("Date du prélèvement de l'avis", iPrelev),
+    h("label", { class: "case" }, iRenouv, "Renouvelable : le cycle repart après chaque prélèvement"),
+    champ("Durée du cycle (mois) : décalage des dates au renouvellement", iCycle),
+    aideChamp("Renouvelable et durée du cycle", h("p", {}, "Une provision renouvelable repart après chaque prélèvement : les dates avancent de la durée du cycle (12 mois pour un avis annuel, 3 ou 6 pour une période plus courte)."), h("p", {}, "Le cycle peut commencer n'importe quel mois : ce sont les dates du premier versement et du prélèvement qui le définissent.")),
+    champ("Versement", iMode),
+    aideChamp("Échéance propre ou compte commun ?", h("p", {}, "Échéance propre : l'application crée une échéance mensuelle qui verse la provision sur le compte choisi."), h("p", {}, "Compte commun : le versement est déjà compris dans les deux versements mensuels de la provision du compte commun (Duo). Aucune échéance n'est créée ; la provision est suivie à partir des lignes Duo rattachées (une ou plusieurs).")),
+    zoneDuo, champ("Compte qui reçoit la provision", iCompte), cSource, champ("Catégorie du prélèvement (facultatif)", iCat),
+    h("label", { class: "case" }, iCreer, p ? "Mettre à jour l'échéance mensuelle et le prélèvement" : "Créer l'échéance mensuelle et le prélèvement dans mes comptes"),
+    h("p", { class: "note" }, "Les opérations créées ne sont pas marquées « à exporter »."), corr.noeud, supp.noeud, casePrelev, erreur, actions]);
+  formulaire.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const c = courant();
+    if (!c.total || !c.nb) { erreur.textContent = "Total ou nombre de mois invalide."; return; }
+    if (iSource.value && iSource.value === iCompte.value) { erreur.textContent = "Choisissez deux comptes différents."; return; }
+    const nom = iNom.value.trim();
+    const fiche = { id: p?.id || nouvelId("reglages"), nom, total: c.total, nb: c.nb, premier: c.premier, prelevement: iPrelev.value, compteId: iCompte.value, sourceId: iSource.value || null,
+      categorieId: iCat.value || null, echeanceId: p?.echeanceId || null, operationId: p?.operationId || null,
+      renouvelable: iRenouv.checked, cycle: Math.floor(Number(iCycle.value)) || c.nb, report: p?.report || 0, historique: p?.historique || [], versements: p?.versements || null,
+      mode: iMode.value };
+    const l = lot();
+    const duo = iMode.value === "duo";
+    if (duo) {
+      const lignesD = lignesDuo();
+      let touche = false;
+      for (const e of casesLignes) {
+        if (e.c.checked && !e.lie) { lignesD[e.i] = { ...lignesD[e.i], provId: fiche.id }; touche = true; }
+        else if (!e.c.checked && e.lie) { lignesD[e.i] = { ...lignesD[e.i], provId: null }; touche = true; }
+      }
+      if (!dejaLiee && (iNouvelle.checked || !lignesD.some((x) => x.provId === fiche.id))) {
+        const dd = datesVersements(fiche);
+        lignesD.push({ nom, montant: fiche.total, periode: "avis", mode: iRepart.value, credit: false, depuis: dd[0].slice(0, 7), jusqua: dd[dd.length - 1].slice(0, 7), echeanceId: null, provId: fiche.id });
+        touche = true;
+      }
+      if (touche) l.set("reglages", "duo", { lignes: lignesD });
+    }
+    if (iCreer.checked && !duo) {
+      const m = mensualiteProvision(fiche), dates = datesVersements(fiche), ancre = +fiche.premier.slice(8, 10);
+      fiche.echeanceId = fiche.echeanceId || nouvelId("planifiees");
+      const virement = !!fiche.sourceId;
+      const echeance = { nom, commentaire: "Provision", info: "", aExporter: false, montant: virement ? -m : m, compteId: virement ? fiche.sourceId : fiche.compteId,
+        virementCompteId: virement ? fiche.compteId : null, nature: virement ? "virement" : "autre", categorieId: null, frequence: "mensuel",
+        prochaine: p && p.premier === fiche.premier && p.nb === fiche.nb ? (etat.planifiees.find((x) => x.id === fiche.echeanceId) || {}).prochaine || fiche.premier : fiche.premier,
+        jourAncre: ancre, dateFin: dates[dates.length - 1] };
+      if (!p?.echeanceId) echeance.cree = serverTimestamp();
+      const c = corr.valeurs();
+      if (c.recaler) echeance.prochaine = fiche.premier;
+      l.set("planifiees", fiche.echeanceId, echeance);
+      if (p && p.echeanceId) {
+        const suppr = new Set(c.recaler && c.depuis ? recaler(l, p.echeanceId, c.depuis).map((o) => o.id) : []);
+        if (c.appliquer) appliquerAuxOps(l, { ...echeance, id: fiche.echeanceId }, opsNonPointees(p.echeanceId).filter((o) => !suppr.has(o.id)));
+      }
+    }
+    if (iCreer.checked) {
+      fiche.operationId = fiche.operationId || nouvelId("operations");
+      const op = { nom: `${nom} (prélèvement)`, commentaire: "Provision", date: fiche.prelevement, statut: "encours", datePointage: null, info: "", aExporter: false,
+        compteId: fiche.compteId, montant: -fiche.total, nature: "autre", categorieId: fiche.categorieId, aClasser: !fiche.categorieId, virementId: null };
+      if (!p?.operationId) op.cree = serverTimestamp();
+      const existante = p?.operationId && etat.operations.find((o) => o.id === p.operationId);
+      if (!existante || existante.statut !== "pointe") l.set("operations", fiche.operationId, op);
+    }
+    ecrireListe(p ? liste().map((x) => (x.id === p.id ? fiche : x)) : [...liste(), fiche], l).envoyer();
+    dialogue.close();
+  });
 }
 
-// `passe` : soldes de fin de mois précédents [{ mois, solde }] ; la courbe du passé rejoint le point d'aujourd'hui.
-function graphique(points, avecScenario, surSurvol, passe = [], avecTendance = false) {
-  const L = 340, H = 210, gauche = 38, droite = 24, haut = 12, bas = 176;
-  const m = passe.length;
-  const tous = [...passe.map((q) => ({ mois: q.mois, hist: q.solde })), ...points.map((q, i) => (i === 0 ? { ...q, hist: q.central } : q))];
-  const series = ["prudent", "central", "favorable"].concat(avecScenario ? ["avec"] : []).concat(avecTendance ? ["tendance"] : []);
-  const valeurs = tous.flatMap((p) => [p.hist, ...series.map((c) => p[c])]).filter((v) => v != null);
-  const ticks = graduations(Math.min(0, ...valeurs), Math.max(0, ...valeurs));
-  const vmin = ticks[0], vmax = ticks[ticks.length - 1] || 1;
-  const x = (i) => gauche + (i / (tous.length - 1)) * (L - gauche - droite);
-  const y = (v) => bas - ((v - vmin) / (vmax - vmin || 1)) * (bas - haut);
-  const ligne = (cle) => tous.map((p, i) => (p[cle] == null ? null : `${x(i).toFixed(1)},${y(p[cle]).toFixed(1)}`)).filter(Boolean).map((c, i) => `${i ? "L" : "M"}${c}`).join(" ");
-  const bande = `${points.map((p, i) => `${i ? "L" : "M"}${x(m + i).toFixed(1)},${y(p.favorable).toFixed(1)}`).join(" ")} ${[...points].reverse().map((p, j) => `L${x(m + points.length - 1 - j).toFixed(1)},${y(p.prudent).toFixed(1)}`).join(" ")} Z`;
-  const noeuds = [];
-  for (const t of ticks) {
-    noeuds.push(s("line", { x1: gauche, x2: L - droite, y1: y(t), y2: y(t), class: t === 0 ? "zero" : "grille" }));
-    const lab = s("text", { x: gauche - 5, y: y(t) + 3, "text-anchor": "end", class: "lib-proj" }); lab.textContent = k(t); noeuds.push(lab);
+// Parts de chacun dans la provision du compte commun (mois en cours), d'après les lignes Duo suivies par cette provision.
+function partsDuo(p) {
+  const P = { ...PARAMS_DEFAUT, ...((etat.reglages.find((r) => r.id === "duo")) || {}) };
+  const b = bilanDuo({ params: P, chrPartagees: 0, mois: aujourdhui().slice(0, 7) });
+  const ls = b.lignes.filter((x) => x.provId === p.id);
+  return ls.length ? { noms: ls.map((x) => x.nom), nomChr: P.nomChr, nomAle: P.nomAle, chr: ls.reduce((t, x) => t + x.chr, 0), ale: ls.reduce((t, x) => t + x.ale, 0) } : null;
+}
+
+// Règlement et renouvellement : écart entre le provisionné et le montant réellement réglé, report ou ajustement, montant du cycle suivant.
+function formRenouvellement(p) {
+  const duo = p.mode === "duo";
+  const op = p.operationId ? etat.operations.find((o) => o.id === p.operationId && o.statut !== "annule") : null;
+  const provisionne = provisionneAu(p, p.prelevement);
+  const iRegle = h("input", { type: "text", inputmode: "decimal", autocomplete: "off", value: versSaisie(op ? Math.abs(op.montant) : p.total) });
+  const iEcart = selecteur([["reporter", "Reporter : lisser l'écart sur les mensualités du cycle suivant"], ["dernier", "Solder sur le dernier versement du cycle suivant"], ["solder", "Solder : clore l'écart sans ajustement"]], "reporter");
+  const iSuivant = selecteur([["regle", "Reprendre le montant réglé"], ["garde", `Garder le montant actuel (${euros(p.total)})`], ["autre", "Saisir un autre montant"]], "regle");
+  const iAutre = h("input", { type: "text", inputmode: "decimal", placeholder: "0,00", autocomplete: "off" });
+  const cAutre = champ("Autre montant (€)", iAutre);
+  const majOp = op && op.statut === "encours" ? h("input", { type: "checkbox" }) : null;
+  let majOpTouche = false;
+  if (majOp) majOp.addEventListener("change", () => { majOpTouche = true; });
+  const cMajOp = majOp ? h("label", { class: "case" }, majOp, "Mettre à jour le prélèvement prévu au montant réglé") : null;
+  const recap = h("div", { class: "carte synthese-budget" });
+  const apercu = h("p", { class: "note" });
+  const comparatif = h("div", {});
+  const erreur = h("p", { class: "erreur" });
+  const ligne = (a, b, cls) => h("div", { class: "ligne-synthese" }, h("span", {}, a), h("strong", { class: cls || "" }, b));
+  const regle = () => Math.abs(versCentimes(iRegle.value) || 0);
+  const totalSuivant = () => (iSuivant.value === "regle" ? regle() : iSuivant.value === "garde" ? p.total : Math.abs(versCentimes(iAutre.value) || 0));
+  const maxMois = () => (duo ? p.nb : 1);   // échéance propre : l'ajustement ne porte que sur le dernier versement
+  function maj() {
+    cAutre.hidden = iSuivant.value !== "autre";
+    const r = regle(), e = provisionne - r;
+    if (majOp && !majOpTouche) majOp.checked = r > 0 && r !== Math.abs(op.montant);
+    recap.replaceChildren(ligne("Provisionné à la date du prélèvement", euros(provisionne)), ligne("Réglé", euros(r)),
+      ligne(e >= 0 ? "Excédent" : "Manque", euros(Math.abs(e)), e >= 0 ? "pos" : "neg"),
+      p.total && r ? ligne("Écart avec le montant prévu", `${r >= p.total ? "+" : ""}${(((r - p.total) / p.total) * 100).toFixed(1).replace(".", ",")} %`) : null);
+    const t = totalSuivant();
+    if (!(t > 0)) { apercu.textContent = ""; comparatif.replaceChildren(); return; }
+    const montrer = (mode) => { const pl = planVersements({ total: t, ecart: e, mode, nb: p.nb, maxMois: maxMois() }); return pl.montants ? `${euros(pl.montants[0])} par mois, puis ${euros(pl.montants[pl.montants.length - 1])} le dernier mois` : `${euros(Math.round(pl.cible / p.nb))} par mois`; };
+    comparatif.replaceChildren(h("p", {}, h("strong", {}, "Avec tes chiffres (" + (e >= 0 ? "excédent " : "manque ") + euros(Math.abs(e)) + ") :")),
+      h("p", {}, `Reporter : ${montrer("reporter")}.`), h("p", {}, `Solder sur le dernier versement : ${montrer("dernier")}.`), h("p", {}, `Solder : ${montrer("solder")}.`));
+    const plan = planVersements({ total: t, ecart: e, mode: iEcart.value, nb: p.nb, maxMois: maxMois() });
+    const pre = dateFr(ajouterMois(p.prelevement, p.cycle || p.nb, +p.prelevement.slice(8, 10)));
+    apercu.textContent = plan.montants
+      ? `Cycle suivant : ${euros(plan.montants[0])} par mois, dernier versement ${euros(plan.montants[plan.montants.length - 1])} · prélèvement le ${pre}.`
+      : `Cycle suivant : ${euros(Math.round(plan.cible / p.nb))} par mois · prélèvement le ${pre}.`;
   }
-  if (m) noeuds.push(s("line", { x1: x(m), x2: x(m), y1: haut, y2: bas, class: "sep-auj" }));
-  noeuds.push(s("path", { d: bande, class: "bande-proj" }), s("path", { d: ligne("prudent"), class: "l-prudent" }), s("path", { d: ligne("favorable"), class: "l-favorable" }));
-  if (m) noeuds.push(s("path", { d: ligne("hist"), class: "l-passe" }));
-  noeuds.push(s("path", { d: ligne("central"), class: "l-central" }));
-  if (avecTendance) noeuds.push(s("path", { d: ligne("tendance"), class: "l-tend" }));
-  if (avecScenario) noeuds.push(s("path", { d: ligne("avec"), class: "l-avec" }));
-  const pasLib = Math.ceil(tous.length / 7);
-  tous.forEach((p, i) => { if (i === m || ((i % pasLib === 0 || i === tous.length - 1) && !(tous.length > 10 && Math.abs(i - m) < 2))) { const t = s("text", { x: x(i), y: bas + 15, "text-anchor": "middle", class: "lib-proj" }); t.textContent = i === m ? "auj." : moisCourt(p.mois); noeuds.push(t); } });
-  const repere = s("g", { class: "repere" });
-  noeuds.push(repere);
-  const svg = s("svg", { viewBox: `0 0 ${L} ${H}`, class: "proj", role: "img", "aria-label": "Solde passé et projeté" }, ...noeuds);
-  const zone = s("rect", { x: gauche, y: 0, width: L - gauche - droite, height: H, fill: "transparent", style: "touch-action:pan-y" });
-  svg.append(zone);
-  const montrer = (i) => {
-    const q = tous[i];
-    const cles = i < m ? ["hist"] : series.concat(i === m ? [] : []);
-    repere.replaceChildren(s("line", { x1: x(i), x2: x(i), y1: haut, y2: bas, class: "croix" }),
-      ...cles.filter((c) => q[c] != null).map((c) => s("circle", { cx: x(i), cy: y(q[c]), r: 4, class: "pt-" + (c === "hist" ? "passe" : c) })));
-    surSurvol(i - m);   // négatif : mois passé ; 0 : aujourd'hui ; positif : mois à venir
-  };
-  const depuis = (e) => { const r = svg.getBoundingClientRect(); const px = ((e.clientX - r.left) / r.width) * L; return Math.max(0, Math.min(tous.length - 1, Math.round(((px - gauche) / (L - gauche - droite)) * (tous.length - 1)))); };
-  zone.addEventListener("pointermove", (e) => montrer(depuis(e)));
-  zone.addEventListener("pointerdown", (e) => montrer(depuis(e)));
-  montrer(tous.length - 1);
-  return svg;
+  for (const e of [iRegle, iAutre]) e.addEventListener("input", maj);
+  for (const e of [iEcart, iSuivant]) e.addEventListener("change", maj);
+  function valider() {
+    const r = regle(), t = totalSuivant();
+    if (!r) { erreur.textContent = "Saisissez le montant réglé."; return; }
+    if (!t) { erreur.textContent = "Saisissez le montant du cycle suivant."; return; }
+    const l = lot();
+    const nouvelleOp = p.operationId ? nouvelId("operations") : null;
+    const { suivant, plan } = renouveler(p, { regle: r, provisionne, mode: iEcart.value, totalSuivant: t, nouvelleOperationId: nouvelleOp, maxMois: maxMois() });
+    const entree = suivant.historique[suivant.historique.length - 1];
+    if (majOp && majOp.checked) l.set("operations", op.id, { montant: -r });
+    if (nouvelleOp) l.set("operations", nouvelleOp, { nom: `${p.nom} (prélèvement)`, commentaire: "Provision", date: suivant.prelevement, statut: "encours", datePointage: null, info: "", aExporter: false,
+      compteId: p.compteId, montant: -suivant.total, nature: "autre", categorieId: p.categorieId || null, aClasser: !p.categorieId, virementId: null, cree: serverTimestamp() });
+    const dates = datesVersements(suivant);
+    if (duo) {
+      // Provision du compte commun : on ferme les lignes du cycle terminé et on en ouvre de nouvelles (les mois passés ne changent pas)
+      const anciennes = datesVersements(p);
+      const dernierMois = anciennes[anciennes.length - 1].slice(0, 7);
+      const avant = lignesDuo();
+      const modeles = modelesDuo(avant, p.id, dernierMois, { ligneActive, mensualise });
+      const res = fermerLignesDuo(avant, p.id, dernierMois);
+      const a1 = suivant.premier.slice(0, 4), a2 = dates[dates.length - 1].slice(0, 4);
+      const nouvelles = lignesDuoCycle(suivant, plan, modeles, a1 === a2 ? a1 : a1 + "-" + a2);
+      l.set("reglages", "duo", { lignes: [...res.lignes, ...nouvelles] });
+      entree.duoFermees = res.fermees;
+    } else {
+      const ech = p.echeanceId && etat.planifiees.find((x) => x.id === p.echeanceId);
+      if (ech) {
+        const signe = ech.montant < 0 ? -1 : 1;
+        const regulier = mensualiteProvision(suivant);
+        let dateFinEch = dates[dates.length - 1] || null;
+        const dernier = plan.montants ? plan.montants[plan.montants.length - 1] : null;
+        if (plan.montants && dernier !== regulier && dates.length >= 2) {
+          dateFinEch = dates[dates.length - 2];
+          const idAjust = nouvelId("planifiees");
+          const dd = dates[dates.length - 1];
+          l.set("planifiees", idAjust, { nom: `${p.nom} (ajustement)`, commentaire: "Provision", info: "", aExporter: false, montant: signe * dernier, compteId: ech.compteId, virementCompteId: ech.virementCompteId || null,
+            nature: ech.nature || "autre", categorieId: null, frequence: "mensuel", prochaine: dd, jourAncre: +dd.slice(8, 10), dateFin: dd, cree: serverTimestamp() });
+          entree.annexeId = idAjust;
+        }
+        l.set("planifiees", ech.id, { montant: signe * regulier, prochaine: !ech.prochaine || ech.prochaine < suivant.premier ? suivant.premier : ech.prochaine, dateFin: dateFinEch });
+      }
+    }
+    ecrireListe(liste().map((x) => (x.id === p.id ? suivant : x)), l).envoyer();
+    dialogue.close();
+  }
+  const { dialogue, formulaire } = modale(`Règlement : ${p.nom}`, h("div", {},
+    h("p", { class: "note" }, op ? "Le montant réglé est celui de l'opération de prélèvement ; modifiez-le si le règlement réel est différent." : "Aucune opération de prélèvement liée : saisissez le montant réglé."),
+    champ("Montant réglé (€)", iRegle), cMajOp, recap, champ("Écart", iEcart),
+    aideChamp("Reporter, solder sur le dernier versement ou solder ?", h("p", {}, "Reporter : l'excédent ou le manque est réparti sur toutes les mensualités du cycle suivant."), h("p", {}, "Solder sur le dernier versement : les mensualités restent régulières, le dernier versement absorbe l'écart."), h("p", {}, "Solder : l'écart est clos, le cycle suivant repart du seul montant choisi."), comparatif), champ("Montant du cycle suivant", iSuivant), cAutre, apercu,
+    duo ? h("p", { class: "note" }, "Les lignes de la provision du compte commun sont fermées au dernier mois du cycle puis rouvertes : les mois passés ne changent pas.") : null,
+    erreur,
+    h("div", { class: "actions" }, h("button", { type: "button", onclick: valider }, "Valider le règlement"), h("button", { type: "button", class: "sec", onclick: () => dialogue.close() }, "Annuler"))));
+  formulaire.addEventListener("submit", (e) => e.preventDefault());
+  maj();
+}
+
+// Retour au cycle précédent (annule le dernier renouvellement)
+function annulerRenouvellement(p) {
+  const dernier = (p.historique || [])[(p.historique || []).length - 1];
+  if (!dernier || !dernier.avant) return;
+  if (!confirm("Annuler le dernier renouvellement et revenir au cycle précédent ? Le prélèvement prévu du nouveau cycle est supprimé s'il n'est pas pointé. Un montant de prélèvement déjà corrigé reste tel quel.")) return;
+  const l = lot();
+  const retour = { ...p, premier: dernier.avant.premier, prelevement: dernier.avant.prelevement, total: dernier.avant.total, report: dernier.avant.report || 0,
+    versements: dernier.avant.versements || null, operationId: dernier.avant.operationId || null, historique: p.historique.slice(0, -1) };
+  const nouvelle = p.operationId && p.operationId !== retour.operationId ? etat.operations.find((o) => o.id === p.operationId) : null;
+  if (nouvelle && nouvelle.statut === "encours") l.del("operations", nouvelle.id);
+  if (p.mode === "duo") l.set("reglages", "duo", { lignes: annulerLignesDuo(lignesDuo(), p.id, p.premier, dernier.duoFermees || []) });
+  if (dernier.annexeId) l.del("planifiees", dernier.annexeId);
+  const ech = p.mode !== "duo" && p.echeanceId && etat.planifiees.find((x) => x.id === p.echeanceId);
+  if (ech) { const dates = datesVersements(retour); l.set("planifiees", ech.id, { montant: (ech.montant < 0 ? -1 : 1) * mensualiteProvision(retour), dateFin: dates[dates.length - 1] || null }); }
+  ecrireListe(liste().map((x) => (x.id === p.id ? retour : x)), l).envoyer();
 }
 
 export function monter(conteneur) {
-  let horizon = 6, passe = 6, catId = "", pct = 20, aboNom = "";
   const corps = h("div", {});
-  conteneur.replaceChildren(h("h2", {}, "Projection"), corps);
-  const nomCat = (id) => { const c = etat.categories.find((x) => x.id === id); return c ? `${c.icone || ""} ${c.nom}`.trim() : "Sans catégorie"; };
-
+  conteneur.replaceChildren(corps);
   function maj() {
     if (!pret()) { corps.replaceChildren(h("p", { class: "vide" }, "Chargement…")); return; }
     const auj = aujourdhui();
-    const actifs = etat.comptes.filter((c) => !c.archive);
-    const mem = (etat.reglages.find((r) => r.id === "projection") || {}).comptesIds;
-    let ids = (mem || comptesSuivis()).filter((i) => actifs.some((c) => c.id === i));
-    if (!ids.length) ids = actifs.map((c) => c.id);
-    const bascule = (id) => {
-      const nv = ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id];
-      if (!nv.length) return;
-      const l = lot(); l.set("reglages", "projection", { comptesIds: nv }); l.envoyer();
-    };
-    const base = { operations: etat.operations, comptes: etat.comptes, comptesIds: ids, planifiees: etat.planifiees };
-    const noeuds = [h("div", { class: "rapide" }, h("span", { class: "rapide-titre" }, "Comptes :"),
-      ...actifs.map((c) => h("button", { type: "button", class: "sec" + (ids.includes(c.id) ? " actif-filtre" : ""), onclick: () => bascule(c.id) }, c.nom)))];
-
-    // Leviers « et si »
-    const moyCat = moyennesCategories({ categories: etat.categories, operations: etat.operations, comptes: etat.comptes, comptesIds: ids, mois: auj.slice(0, 7) }).filter((m) => m.categorieId && m.moyenne > 0);
-    const abos = detecterAbonnements({ ...base, aujourdhui: auj }).liste;
-    const mc = moyCat.find((m) => m.categorieId === catId);
-    const ab = abos.find((a) => a.nom === aboNom);
-    const economie = (mc ? Math.round(mc.moyenne * pct / 100) : 0) + (ab ? ab.mensuel : 0);
-
-    const histo = historiqueSolde({ ...base, aujourdhui: auj, nb: passe });
-    const soldeAuj = [...new Map(etat.comptes.filter((c) => ids.includes(c.id)).map((c) => [c.id, c])).values()].reduce((sm, c) => sm + Math.round(soldeCompte(c, etat.operations) * partCompte(c) / 100), 0);
-    const pente = penteSolde(histo, soldeAuj);
-    const p = projection({ ...base, aujourdhui: auj, horizon, economieMensuelle: economie, pente });
-    const bouton = (n) => h("button", { type: "button", class: "sec" + (horizon === n ? " actif-filtre" : ""), onclick: () => { horizon = n; maj(); } }, `${n} mois`);
-    noeuds.push(h("div", { class: "modes-bilan" }, bouton(3), bouton(6), bouton(12)));
-    const boutonPasse = (n) => h("button", { type: "button", class: "sec" + (passe === n ? " actif-filtre" : ""), onclick: () => { passe = n; maj(); } }, `${n} mois`);
-    noeuds.push(h("div", { class: "rapide" }, h("span", { class: "rapide-titre" }, "Historique affiché :"), boutonPasse(3), boutonPasse(6), boutonPasse(12)));
-
-    if (p.insuffisant) {
-      noeuds.push(h("div", { class: "carte" }, h("p", {}, "Rien à projeter : ni échéance dans l'échéancier, ni opération sur les mois précédents pour les comptes pris en compte.")));
+    const l = liste();
+    const sy = syntheseProvisions(l, auj);
+    const noeuds = [h("div", { class: "actions" }, h("button", { type: "button", onclick: () => formProvision() }, "+ Nouvelle provision"))];
+    if (!l.length) {
+      noeuds.push(h("div", { class: "carte" }, h("p", {}, "Aucune provision."),
+        h("p", { class: "note" }, "Une provision met de côté, chaque mois, une part d'un avis réglé en une fois. Exemple : avis de 1 200 € pour 2027 → 100 € par mois, prélevés d'un coup à la fin.")));
     } else {
-      // Capacité d'épargne
-      noeuds.push(h("div", { class: "carte", "data-resume": `reste ${euros(p.echeancierRevenus - p.echeancierDepenses + p.moyNet)} / mois` }, h("h3", { class: "titre-carte" }, "Capacité d'épargne mensuelle"),
-        h("div", { class: "ligne-synthese" }, h("span", {}, "Échéancier : recettes"), h("strong", { class: "montant pos" }, euros(p.echeancierRevenus))),
-        h("div", { class: "ligne-synthese" }, h("span", {}, "Échéancier : dépenses"), h("strong", { class: "montant neg" }, euros(-p.echeancierDepenses))),
-        h("div", { class: "ligne-synthese" }, h("span", {}, "Hors échéancier (moyenne)"), h("strong", { class: "montant " + (p.moyNet < 0 ? "neg" : "pos") }, euros(p.moyNet))),
-        h("div", { class: "ligne-synthese" }, h("span", {}, "Reste en moyenne"), h("strong", { class: "montant " + (p.echeancierRevenus - p.echeancierDepenses + p.moyNet < 0 ? "neg" : "pos") }, euros(p.echeancierRevenus - p.echeancierDepenses + p.moyNet))),
-        h("p", { class: "note" }, `Échéancier : moyenne mensuelle des échéances prévues sur ${horizon} mois (salaire, loyer, abonnements…), hors virements entre comptes sélectionnés. Hors échéancier : moyenne des ${p.nbMois || 0} dernier(s) mois complet(s) pour les dépenses et recettes qui ne viennent pas de l'échéancier.` + (p.nbMois < 2 ? " L'historique est court : la fourchette entre scénarios sera étroite." : ""))));
-
-      // Échéances lues (diagnostic)
-      noeuds.push(h("details", { class: "carte tableau-proj" }, h("summary", {}, `Échéances prises en compte (${p.lues.length}) et ignorées (${p.ignorees.length})`),
-        p.lues.length ? h("ul", { class: "puces" }, p.lues.map((x) => h("li", {}, `${x.nom} : ${euros(x.montant)}, ${x.frequence}, prochaine le ${dateFr(x.prochaine)}`))) : h("p", { class: "note" }, "Aucune échéance prise en compte."),
-        p.ignorees.length ? h("p", { class: "note" }, "Ignorées :") : null,
-        p.ignorees.length ? h("ul", { class: "puces" }, p.ignorees.map((x) => h("li", {}, `${x.nom} (${euros(x.montant)}) : ${x.raison}`))) : null));
-
-      // Projection
-      const dernier = p.points[p.points.length - 1];
-      const tip = h("p", { class: "tip-proj", "aria-live": "polite" });
-      const svg = graphique(p.points, economie > 0, (i) => {
-        if (i < 0) {
-          const q = histo[histo.length + i];
-          tip.replaceChildren(h("strong", {}, moisLong(q.mois)), ` : ${euros(q.solde)} en fin de mois (${q.variation >= 0 ? "+" : ""}${euros(q.variation)} sur le mois${q.virements ? `, dont ${q.virements >= 0 ? "+" : ""}${euros(q.virements)} de virements` : ""})`);
-          return;
-        }
-        const q = p.points[i];
-        tip.replaceChildren(h("strong", {}, i === 0 ? "Aujourd'hui" : moisLong(q.mois)), ` : ${euros(q.central)} (prudent ${euros(q.prudent)}, favorable ${euros(q.favorable)})` + (pente != null && i > 0 ? ` · tendance ${euros(q.tendance)}` : "") + (economie > 0 ? ` · avec tes changements ${euros(q.avec)}` : ""));
-      }, histo, pente != null);
-      const legende = h("div", { class: "legende-usage" },
-        histo.length ? h("span", {}, h("i", { class: "sw-passe" }), "Passé") : null,
-        h("span", {}, h("i", { class: "sw-central" }), "Central"),
-        h("span", {}, h("i", { class: "sw-prudent" }), "Prudent"),
-        h("span", {}, h("i", { class: "sw-favorable" }), "Favorable"),
-        pente != null ? h("span", {}, h("i", { class: "sw-tend" }), "Tendance") : null,
-        economie > 0 ? h("span", {}, h("i", { class: "sw-avec" }), "Avec tes changements") : null);
-      const tableau = h("details", { class: "tableau-proj" }, h("summary", {}, "Voir le tableau"),
-        h("table", {}, h("thead", {}, h("tr", {}, ...["Fin de mois", "Central", "Prudent", "Favorable"].concat(pente != null ? ["Tendance"] : []).concat(economie > 0 ? ["Avec changements"] : []).map((t) => h("th", {}, t)))),
-          h("tbody", {}, ...histo.map((q) => h("tr", {}, h("td", {}, `${moisLong(q.mois)} (réel)`), h("td", { colSpan: 3 + (pente != null ? 1 : 0) + (economie > 0 ? 1 : 0) }, euros(q.solde)))),
-            ...p.points.slice(1).map((q) => h("tr", {}, h("td", {}, moisLong(q.mois)), h("td", {}, euros(q.central)), h("td", {}, euros(q.prudent)), h("td", {}, euros(q.favorable)), pente != null ? h("td", {}, euros(q.tendance)) : null, economie > 0 ? h("td", {}, euros(q.avec)) : null)))));
-      noeuds.push(h("div", { class: "carte", "data-resume": `${euros(dernier.central)} dans ${horizon} mois` }, h("h3", { class: "titre-carte" }, "Solde projeté"),
-        h("p", {}, `Solde en cours aujourd'hui : ${euros(p.solde)}. Dans ${horizon} mois (${moisLong(dernier.mois)}) : environ `, h("strong", {}, euros(dernier.central)), ` (prudent ${euros(dernier.prudent)}, favorable ${euros(dernier.favorable)}).`),
-        p.premierNegatif ? h("p", { class: "avert-proj" }, `Dans le scénario prudent, le solde passe sous zéro en ${moisLong(p.premierNegatif.mois)}.`) : null,
-        svg, legende, tip, tableau,
-        p.ponctuels.length ? h("p", { class: "note" }, "Échéances non mensuelles prévues : " + p.ponctuels.map((x) => `${x.nom} ${euros(x.montant)} (${dateFr(x.date)})`).join(" · ") + ".") : null,
-        histo.length ? h("p", { class: "note" }, `Passé : soldes réels de fin de mois pour les comptes sélectionnés, toutes opérations comprises, virements inclus (un virement vers un compte non sélectionné fait baisser le solde, un virement entre deux comptes sélectionnés s'annule).`) : null,
-        pente != null ? h("p", { class: "note" }, `Tendance : le solde évolue de ${pente >= 0 ? "+" : ""}${euros(pente)} par mois en moyenne sur la période affichée ; la ligne pointillée prolonge ce rythme.`) : null,
-        h("p", { class: "note" }, "Les échéances de l\'échéancier sont lues à leurs dates. Pour le reste : central = flux moyen, prudent = mois le plus défavorable, favorable = mois le plus favorable. Une dépense exceptionnelle n'y est pas prévue.")));
-
-      // Simulation
-      const sCat = selecteur([["", "Aucune"], ...moyCat.map((m) => [m.categorieId, `${nomCat(m.categorieId)} (moy. ${euros(m.moyenne)}/mois)`])], catId, { "aria-label": "Catégorie à réduire" });
-      sCat.addEventListener("change", () => { catId = sCat.value; maj(); });
-      const sPct = selecteur([["10", "−10 %"], ["20", "−20 %"], ["30", "−30 %"], ["50", "−50 %"], ["100", "−100 % (supprimer)"]], String(pct), { "aria-label": "Réduction" });
-      sPct.addEventListener("change", () => { pct = +sPct.value; maj(); });
-      const sAbo = selecteur([["", "Aucun"], ...abos.map((a) => [a.nom, `${a.nom} (${euros(a.mensuel)}/mois)`])], aboNom, { "aria-label": "Abonnement à supprimer" });
-      sAbo.addEventListener("change", () => { aboNom = sAbo.value; maj(); });
-      noeuds.push(h("div", { class: "carte", "data-resume": economie > 0 ? `${euros(economie)} / mois économisés` : "aucune simulation" }, h("h3", { class: "titre-carte" }, "Et si… ?"),
-        h("div", { class: "champ" }, h("label", {}, "Je réduis cette catégorie"), sCat),
-        h("div", { class: "champ" }, h("label", {}, "De"), sPct),
-        h("div", { class: "champ" }, h("label", {}, "Je supprime cet abonnement"), sAbo),
-        economie > 0
-          ? h("p", {}, "Économie : ", h("strong", {}, `${euros(economie)} par mois`), `, soit ${euros(economie * 12)} sur 12 mois. La courbe « Avec tes changements » s'ajoute au graphique.`)
-          : h("p", { class: "note" }, "Choisis une catégorie ou un abonnement pour voir l'effet sur le solde projeté.")));
+      noeuds.push(h("div", { class: "carte", "data-resume": `${euros(sy.parMois)} / mois · ${euros(sy.provisionne)} provisionnés` }, h("h3", { class: "titre-carte" }, "Vue d'ensemble"),
+        h("div", { class: "ligne-synthese" }, h("span", {}, "Je provisionne chaque mois"), h("strong", {}, euros(sy.parMois))),
+        h("div", { class: "ligne-synthese" }, h("span", {}, "Déjà provisionné"), h("strong", {}, euros(sy.provisionne))),
+        h("div", { class: "ligne-synthese" }, h("span", {}, "Reste à provisionner"), h("strong", {}, euros(sy.reste))),
+        sy.prelevements.length ? h("div", {}, h("p", { class: "note" }, "Prélèvements à venir :"), ...sy.prelevements.map((x) => h("div", { class: "ligne-synthese" }, h("span", {}, `${dateFr(x.date)} · ${x.nom}`), h("strong", {}, euros(x.montant))))) : null));
+      for (const { p, s } of sy.lignes) {
+        const pct = p.total ? Math.max(0, Math.min(100, Math.round(100 * (s.preleve ? 100 : s.provisionne / p.total)))) : 0;
+        const statut = s.preleve ? (p.renouvelable ? "Prélevé : à renouveler" : "Prélevé") : s.faits === 0 ? `Premier versement le ${dateFr(p.premier)}` : s.restants ? `Prochain versement le ${dateFr(s.prochainVersement)}` : "Provision complète";
+        noeuds.push(h("div", { class: "carte", "data-resume": `${euros(s.provisionne)} sur ${euros(p.total)}` }, h("h3", { class: "titre-carte" }, p.nom),
+          h("div", { class: "barre-budget vert", role: "img", "aria-label": `${pct} % provisionné` }, h("span", { class: "reel", style: `width:${pct}%` })),
+          h("p", { class: "phrase-prov" }, phraseProvision(p, s, { euros, dateFr })),
+          h("div", { class: "ligne-synthese" }, h("span", {}, "Provisionné"), h("strong", {}, `${euros(s.provisionne)} sur ${euros(p.total)}`)),
+          h("div", { class: "ligne-synthese" }, h("span", {}, "Chaque mois"), h("strong", {}, `${euros(s.mensuel)} × ${s.nb}`)),
+          h("div", { class: "ligne-synthese" }, h("span", {}, "Prélèvement"), h("strong", {}, p.prelevement ? dateFr(p.prelevement) : "non daté")),
+          s.moisAvantPrelevement != null ? h("p", { class: "note" }, s.moisAvantPrelevement <= 0 ? "Prélèvement ce mois-ci." : `Dans ${s.moisAvantPrelevement} mois.`) : null,
+          h("p", { class: "note" }, `${statut} · compte : ${nomCompte(p.compteId)}${p.sourceId ? ` · versé depuis : ${nomCompte(p.sourceId)}` : ""}`),
+          p.mode === "duo" ? h("p", { class: "note" }, (() => { const d = partsDuo(p); return d ? `Provision du compte commun (${d.noms.join(", ")}), ce mois-ci : ${d.nomChr} ${euros(d.chr)} · ${d.nomAle} ${euros(d.ale)}` : "Provision du compte commun (aucune ligne active ce mois-ci)"; })()) : null,
+          p.versements && p.versements.length && p.versements[p.versements.length - 1] !== p.versements[0] ? h("p", { class: "note" }, `Dernier versement ajusté : ${euros(p.versements[p.versements.length - 1])}`) : null,
+          p.report ? h("p", { class: "note" }, `${p.report > 0 ? "Excédent" : "Manque"} reporté du cycle précédent : ${euros(Math.abs(p.report))}`) : null,
+          (p.historique || []).length ? h("p", { class: "note" }, (() => { const d = p.historique[p.historique.length - 1]; return `Dernier règlement : ${dateFr(d.date)} · ${euros(d.regle)} · ${d.ecart >= 0 ? "excédent" : "manque"} ${euros(Math.abs(d.ecart))}`; })()) : null,
+          h("div", { class: "actions" },
+            p.renouvelable && s.preleve ? h("button", { type: "button", onclick: () => formRenouvellement(p) }, "Régler et renouveler") : null,
+            h("button", { type: "button", class: "sec", onclick: () => formProvision(p) }, "Modifier"),
+            etat.planifiees.find((x) => x.id === p.echeanceId) ? h("button", { type: "button", class: "sec", onclick: () => formPlanifiee(etat.planifiees.find((x) => x.id === p.echeanceId)) }, "Ouvrir l'échéance") : null,
+            (p.historique || []).length ? h("button", { type: "button", class: "sec", onclick: () => annulerRenouvellement(p) }, "Annuler le dernier renouvellement") : null)));
+      }
     }
-
-    // Objectifs d'épargne
-    const objs = objectifsEpargne({ operations: etat.operations, comptes: etat.comptes, aujourdhui: auj });
-    if (objs.length) {
-      noeuds.push(h("div", { class: "carte", "data-resume": `${objs.length} objectif(s)` }, h("h3", { class: "titre-carte" }, "Objectifs d'épargne"), ...objs.map((o) => {
-        let texte;
-        if (o.atteint) texte = "Objectif atteint.";
-        else if (o.aucuneDonnee) texte = "Pas assez d'historique pour estimer la date d'atteinte.";
-        else if (!o.finMois) texte = "Aucune progression au rythme des derniers mois.";
-        else texte = `Au rythme actuel (${euros(o.rythme)} par mois), atteint en ${moisLong(o.finMois)}` + (o.objectifDate ? (o.enRetard ? `, après la date cible du ${dateFr(o.objectifDate)}.` : `, avant la date cible du ${dateFr(o.objectifDate)}.`) : ".");
-        return h("div", { class: "bloc-objectif" }, h("strong", {}, o.nom), h("small", {}, `${euros(o.solde)} sur ${euros(o.objectif)} · reste ${euros(o.reste)}`), h("small", { class: o.enRetard ? "avert-proj" : "" }, texte));
-      })));
-    }
-
-    // Rythme du mois
-    const r = rythmeDuMois({ categories: etat.categories, operations: etat.operations, comptes: etat.comptes, comptesIds: ids, aujourdhui: auj });
-    const lignesRythme = r.aucuneClasse
-      ? [h("p", { class: "note" }, "Classe d'abord tes catégories en « essentielles » ou « confort » dans l'écran Économies : le rythme du mois porte sur les dépenses de confort."),
-         h("div", { class: "actions" }, h("button", { type: "button", class: "sec", onclick: () => { location.hash = "#/economies"; } }, "Ouvrir Économies"))]
-      : [h("p", {}, `Au ${r.jour} du mois, tu as dépensé `, h("strong", {}, euros(r.total.realise)), ` en confort pour ${euros(r.total.attendu)} attendus à cette date (moyenne mensuelle : ${euros(r.total.moyenne)}).`),
-         r.alertes.length ? h("div", { class: "carte-jour" }, r.alertes.map((l) => h("div", { class: "ligne-eco" },
-           h("div", { class: "eco-texte" }, h("strong", {}, nomCat(l.categorieId)), h("small", {}, `${euros(l.realise)} dépensés pour ${euros(l.attendu)} attendus`)),
-           h("span", { class: "montant neg" }, `+${euros(l.ecart)}`)))) : h("p", { class: "note" }, "Aucune catégorie de confort ne dépasse nettement son rythme habituel.")];
-    noeuds.push(h("div", { class: "carte" }, h("h3", { class: "titre-carte" }, "Rythme du mois"), ...lignesRythme));
     corps.replaceChildren(...noeuds);
   }
   maj();
