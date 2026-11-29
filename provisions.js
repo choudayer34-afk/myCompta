@@ -135,3 +135,16 @@ export function annulerLignesDuo(lignes, provId, cyclePremier, fermees) {
     return f ? { ...l, jusqua: f.jusquaAvant || "" } : l;
   });
 }
+
+// Phrase en mots simples pour la carte d'une provision. `fmt` : { euros, dateFr }.
+export function phraseProvision(p, s, { euros, dateFr }) {
+  const duo = p.mode === "duo" ? " (inclus dans la provision du compte commun)" : "";
+  if (s.preleve) return p.renouvelable ? `L'avis a été prélevé le ${dateFr(p.prelevement)}. Touche « Régler et renouveler » pour préparer le cycle suivant.` : `L'avis a été prélevé le ${dateFr(p.prelevement)}.`;
+  if (s.faits === 0) return `Le premier versement de ${euros(s.mensuel)} aura lieu le ${dateFr(p.premier)}${duo}.`;
+  const avant = p.prelevement ? ` avant le prélèvement du ${dateFr(p.prelevement)}` : "";
+  if (!s.restants) return `Provision complète : ${euros(p.total)} mis de côté${avant}.`;
+  const v = p.versements || [];
+  const dernier = v.length && v[v.length - 1] !== v[0] ? ` Le dernier versement (${euros(v[v.length - 1])}) inclut un ajustement.` : "";
+  const report = p.report ? ` Ce cycle ${p.report > 0 ? "tient compte d'un excédent" : "rattrape un manque"} de ${euros(Math.abs(p.report))}.` : "";
+  return `Il reste ${s.restants} versement${s.restants > 1 ? "s" : ""} de ${euros(s.mensuel)}${duo}, soit ${euros(s.reste)} à mettre de côté${avant}.${dernier}${report}`;
+}

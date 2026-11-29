@@ -613,3 +613,10 @@ header > div { display:flex; flex-wrap:wrap; justify-content:flex-end; align-ite
 
 /* v98 : lignes Duo suivies par une provision */
 .table-provision tr.ligne-suivie td:nth-child(2) input { border-left:3px solid var(--accent); }
+
+/* v99 : aide dépliable dans les formulaires, phrase de situation des provisions */
+.aide-champ { margin:6px 0 10px; font-size:.9rem; }
+.aide-champ summary { cursor:pointer; color:var(--accent); font-weight:600; }
+.aide-champ-corps { padding:6px 0 0 4px; }
+.aide-champ-corps p { margin:4px 0; }
+.phrase-prov { margin:6px 0; font-size:.95rem; line-height:1.35; }

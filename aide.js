@@ -15,12 +15,16 @@ const GUIDES = {
     "« Tableau rapide » : saisir plusieurs opérations à la suite.",
     "Filtres : « À pointer », période (ce mois-ci, mois dernier, dates à choisir…), export, catégorie, et la recherche par nom. Une ligne résume les entrées et sorties de la période.",
     "« Sélectionner » : coche plusieurs opérations pour changer leur catégorie, leur statut, leur export ou leur compte d'un coup. Avec le filtre « À pointer », « Tout pointer » les pointe toutes.",
-    "« Clôturer un mois » : tu saisis le solde de ton relevé, tu coches les opérations présentes sur le relevé, et l'écart doit tomber à zéro avant de pointer la sélection."] },
+    "« Clôturer un mois » : tu saisis le solde de ton relevé, tu coches les opérations présentes sur le relevé, et l'écart doit tomber à zéro avant de pointer la sélection.",
+    "Glisser une ligne vers la droite marque ou démarque « à exporter » (fond bleu). L'icône 📤 avant la catégorie signale les opérations à exporter.",
+    "Glisser une ligne vers la gauche la supprime (fond rouge). Un bandeau « Annuler » reste affiché 5 secondes ; un virement supprime ses deux opérations. Les gestes sont inactifs en mode « Sélectionner ».",
+    "Sous chaque montant, le solde du compte après l'opération. Quand le compte passe sous 0, l'opération qui fait basculer est encadrée de rouge (« Le compte passe sous 0 »), et les suivantes restent teintées de rouge tant que le solde est négatif.",
+    "« Modifier » > « Valeurs par défaut de la saisie » : type de saisie, sens, statut, nature et export préremplis pour ce compte (formulaire, tableau rapide, relevé, saisie vocale, nouvelles échéances)."] },
   budgets: { titre: "Budgets", but: "Suivre tes dépenses par catégorie, mois par mois.", points: [
     "Les flèches ‹ › changent de mois.",
     "« Plafonds » : définis un plafond mensuel par catégorie. La barre passe à l'orange puis au rouge quand tu t'en approches.",
     "« Répartition » : où part ton argent, par catégorie et sous-catégorie, en camembert.",
-    "« Évolution » et « Comparer » : voir les mois qui précèdent et les comparer.",
+    "« Évolution » : les mois qui précèdent. « Comparer » : par défaut, le mois en cours jusqu'à aujourd'hui face au mois précédent au même jour, catégorie par catégorie (▲ dépenses en hausse, ▼ en baisse). « Deux mois » et « Deux années » comparent des périodes entières.",
     "Touche une catégorie pour ouvrir le détail de ses opérations, les filtrer et les reclasser.",
     "Les comptes pris en compte se règlent dans Plus, « Comptes suivis »."] },
   previsions: { titre: "Projection", but: "Voir où ira ton solde dans les prochains mois.", points: [
@@ -48,8 +52,12 @@ const GUIDES = {
     "Montant selon le nombre de séances du mois : tarif par séance, jour, frais mensuels et frais uniques de la première échéance ; le nombre de séances de chaque mois se corrige à la main.",
     "Touche + pour créer une opération planifiée : montant, compte, fréquence (mensuelle, annuelle…), prochaine échéance, date de fin facultative.",
     "Tu peux choisir une dépense, une recette ou un virement entre deux comptes.",
-    "Les échéances arrivées à terme sont créées automatiquement dans le compte.",
-    "La Projection, les budgets et les abonnements lisent cet échéancier."] },
+    "Toutes les échéances jusqu'à la fin du mois en cours sont créées automatiquement dans le compte, dates futures du mois comprises : l'encours reflète les dépenses déjà connues. Le solde « À date » ne les compte qu'à leur date.",
+    "La Projection, les budgets et les abonnements lisent cet échéancier.",
+    "Provision renouvelable : coche « Renouvelable » et fixe la durée du cycle (12 mois, ou 3, 6… ; le cycle n'a pas à suivre l'année civile). Après le prélèvement, « Régler et renouveler » prépare le cycle suivant.",
+    "Au règlement, indique le montant réellement réglé : l'écran calcule l'excédent ou le manque. « Reporter » lisse l'écart sur les mensualités, « Solder sur le dernier versement » le met sur le dernier versement, « Solder » le clôture. Le prélèvement prévu peut être mis à jour au montant réglé.",
+    "« Versement » : « Échéance propre » crée une échéance mensuelle ; « Dans la provision du compte commun (Duo) » suit la provision sans créer d'échéance, car le versement est déjà compris dans la provision du compte commun.",
+    "« Annuler le dernier renouvellement » ramène la provision au cycle précédent."] },
   categories: { titre: "Catégories", but: "Organiser le classement de tes opérations.", points: [
     "Touche une catégorie pour la modifier : nom, icône, couleur, catégorie parente, aide-mémoire (mots qui aident à la retrouver) et classement « essentielle » ou « confort ».",
     "Touche + pour en créer une. Une sous-catégorie suit le classement de sa catégorie principale.",
@@ -58,7 +66,7 @@ const GUIDES = {
   import: { titre: "Import", but: "Reprendre un export iCompta (CSV) dans l'application.", points: [
     "Choisis le fichier CSV, puis indique le format des dates, les types d'opération et les statuts.",
     "L'aperçu indique, pour chaque compte du fichier, s'il existe déjà (réutilisé) ou s'il sera créé. Après l'import, le solde de chaque compte peut être recalé sur celui d'iCompta.",
-    "Les échéances arrivées à terme sont créées automatiquement en « en cours ».",
+    "Les échéances du mois en cours sont créées automatiquement en « en cours ».",
     "Une connexion est nécessaire."] },
   export: { titre: "Export Excel", but: "Sortir tes opérations dans un fichier Excel.", points: [
     "Choisis le compte (ou tous), la période et, si besoin, seulement les opérations « à exporter ».",
@@ -85,7 +93,8 @@ const GUIDES = {
     "« Bilan du mois », « Endettement et reste à vivre » et « Évolution » résument la situation de chacun, ou des deux ensemble.",
     "« Nouveau crédit possible » estime le montant empruntable pour rester sous 35 % d'endettement, selon le taux, la durée et l'assurance que tu indiques.",
     "« Bilan graphique » : recettes et dépenses sur 12 mois, reste de chaque mois avec sa tendance, composition des dépenses. Touche un graphique pour lire un mois ; « Voir en tableau » donne les mêmes chiffres.",
-    "Chaque bloc se replie et se déplie en touchant son titre. Replié, il n'affiche que l'information importante ; ton choix est mémorisé."] }
+    "Chaque bloc se replie et se déplie en touchant son titre. Replié, il n'affiche que l'information importante ; ton choix est mémorisé.",
+    "Une ligne marquée d'un liseré est suivie par une provision (Échéances > Provisions). Ne la supprime pas : au renouvellement, l'ancien cycle est fermé (mois de fin) et un nouveau est ouvert (mois de début), donc les mois passés ne changent pas."] }
 };
 
 export function cleGuide(hash) {

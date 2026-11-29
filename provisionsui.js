@@ -2,8 +2,9 @@
 import { etat, pret, lot, nouvelId, serverTimestamp, categoriesTriees, comparerComptes } from "./store.js";
 import { euros, versCentimes, versSaisie, aujourdhui, dateFr } from "./format.js";
 import { h, modale, champ, selecteur } from "./ui.js";
-import { situationProvision, syntheseProvisions, datesVersements, mensualiteProvision, provisionneAu, renouveler, ajouterMois, planVersements, fermerLignesDuo, lignesDuoCycle, annulerLignesDuo } from "./provisions.js";
+import { situationProvision, syntheseProvisions, datesVersements, mensualiteProvision, provisionneAu, renouveler, ajouterMois, planVersements, phraseProvision, fermerLignesDuo, lignesDuoCycle, annulerLignesDuo } from "./provisions.js";
 import { PARAMS_DEFAUT, bilanDuo } from "./duo.js";
+import { aideChamp } from "./infochamp.js";
 import { suivante } from "./planning.js";
 import { blocCorrections, caseSuppression, appliquerAuxOps, recaler, supprimerOps, opsNonPointees } from "./corrections.js";
 import { formPlanifiee } from "./echeancier.js";
@@ -78,7 +79,10 @@ export function formProvision(p = null) {
     champ("Premier versement", iPremier), indice, champ("Date du prélèvement de l'avis", iPrelev),
     h("label", { class: "case" }, iRenouv, "Renouvelable : le cycle repart après chaque prélèvement"),
     champ("Durée du cycle (mois) : décalage des dates au renouvellement", iCycle),
-    champ("Versement", iMode), zoneDuo, champ("Compte qui reçoit la provision", iCompte), cSource, champ("Catégorie du prélèvement (facultatif)", iCat),
+    aideChamp("Renouvelable et durée du cycle", h("p", {}, "Une provision renouvelable repart après chaque prélèvement : les dates avancent de la durée du cycle (12 mois pour un avis annuel, 3 ou 6 pour une période plus courte)."), h("p", {}, "Le cycle peut commencer n'importe quel mois : ce sont les dates du premier versement et du prélèvement qui le définissent.")),
+    champ("Versement", iMode),
+    aideChamp("Échéance propre ou compte commun ?", h("p", {}, "Échéance propre : l'application crée une échéance mensuelle qui verse la provision sur le compte choisi."), h("p", {}, "Compte commun : le versement est déjà compris dans les deux versements mensuels de la provision du compte commun (Duo). Aucune échéance n'est créée ; la provision est suivie à partir de la ligne Duo.")),
+    zoneDuo, champ("Compte qui reçoit la provision", iCompte), cSource, champ("Catégorie du prélèvement (facultatif)", iCat),
     h("label", { class: "case" }, iCreer, p ? "Mettre à jour l'échéance mensuelle et le prélèvement" : "Créer l'échéance mensuelle et le prélèvement dans mes comptes"),
     h("p", { class: "note" }, "Les opérations créées ne sont pas marquées « à exporter »."), corr.noeud, supp.noeud, casePrelev, erreur, actions]);
   formulaire.addEventListener("submit", (e) => {
@@ -156,6 +160,7 @@ function formRenouvellement(p) {
   const cMajOp = majOp ? h("label", { class: "case" }, majOp, "Mettre à jour le prélèvement prévu au montant réglé") : null;
   const recap = h("div", { class: "carte synthese-budget" });
   const apercu = h("p", { class: "note" });
+  const comparatif = h("div", {});
   const erreur = h("p", { class: "erreur" });
   const ligne = (a, b, cls) => h("div", { class: "ligne-synthese" }, h("span", {}, a), h("strong", { class: cls || "" }, b));
   const regle = () => Math.abs(versCentimes(iRegle.value) || 0);
@@ -169,7 +174,10 @@ function formRenouvellement(p) {
       ligne(e >= 0 ? "Excédent" : "Manque", euros(Math.abs(e)), e >= 0 ? "pos" : "neg"),
       p.total && r ? ligne("Écart avec le montant prévu", `${r >= p.total ? "+" : ""}${(((r - p.total) / p.total) * 100).toFixed(1).replace(".", ",")} %`) : null);
     const t = totalSuivant();
-    if (!(t > 0)) { apercu.textContent = ""; return; }
+    if (!(t > 0)) { apercu.textContent = ""; comparatif.replaceChildren(); return; }
+    const montrer = (mode) => { const pl = planVersements({ total: t, ecart: e, mode, nb: p.nb, maxMois: maxMois() }); return pl.montants ? `${euros(pl.montants[0])} par mois, puis ${euros(pl.montants[pl.montants.length - 1])} le dernier mois` : `${euros(Math.round(pl.cible / p.nb))} par mois`; };
+    comparatif.replaceChildren(h("p", {}, h("strong", {}, "Avec tes chiffres (" + (e >= 0 ? "excédent " : "manque ") + euros(Math.abs(e)) + ") :")),
+      h("p", {}, `Reporter : ${montrer("reporter")}.`), h("p", {}, `Solder sur le dernier versement : ${montrer("dernier")}.`), h("p", {}, `Solder : ${montrer("solder")}.`));
     const plan = planVersements({ total: t, ecart: e, mode: iEcart.value, nb: p.nb, maxMois: maxMois() });
     const pre = dateFr(ajouterMois(p.prelevement, p.cycle || p.nb, +p.prelevement.slice(8, 10)));
     apercu.textContent = plan.montants
@@ -222,7 +230,8 @@ function formRenouvellement(p) {
   }
   const { dialogue, formulaire } = modale(`Règlement : ${p.nom}`, h("div", {},
     h("p", { class: "note" }, op ? "Le montant réglé est celui de l'opération de prélèvement ; modifiez-le si le règlement réel est différent." : "Aucune opération de prélèvement liée : saisissez le montant réglé."),
-    champ("Montant réglé (€)", iRegle), cMajOp, recap, champ("Écart", iEcart), champ("Montant du cycle suivant", iSuivant), cAutre, apercu,
+    champ("Montant réglé (€)", iRegle), cMajOp, recap, champ("Écart", iEcart),
+    aideChamp("Reporter, solder sur le dernier versement ou solder ?", h("p", {}, "Reporter : l'excédent ou le manque est réparti sur toutes les mensualités du cycle suivant."), h("p", {}, "Solder sur le dernier versement : les mensualités restent régulières, le dernier versement absorbe l'écart."), h("p", {}, "Solder : l'écart est clos, le cycle suivant repart du seul montant choisi."), comparatif), champ("Montant du cycle suivant", iSuivant), cAutre, apercu,
     duo ? h("p", { class: "note" }, "Les lignes de la provision du compte commun sont fermées au dernier mois du cycle puis rouvertes : les mois passés ne changent pas.") : null,
     erreur,
     h("div", { class: "actions" }, h("button", { type: "button", onclick: valider }, "Valider le règlement"), h("button", { type: "button", class: "sec", onclick: () => dialogue.close() }, "Annuler"))));
@@ -270,6 +279,7 @@ export function monter(conteneur) {
         const statut = s.preleve ? (p.renouvelable ? "Prélevé : à renouveler" : "Prélevé") : s.faits === 0 ? `Premier versement le ${dateFr(p.premier)}` : s.restants ? `Prochain versement le ${dateFr(s.prochainVersement)}` : "Provision complète";
         noeuds.push(h("div", { class: "carte", "data-resume": `${euros(s.provisionne)} sur ${euros(p.total)}` }, h("h3", { class: "titre-carte" }, p.nom),
           h("div", { class: "barre-budget vert", role: "img", "aria-label": `${pct} % provisionné` }, h("span", { class: "reel", style: `width:${pct}%` })),
+          h("p", { class: "phrase-prov" }, phraseProvision(p, s, { euros, dateFr })),
           h("div", { class: "ligne-synthese" }, h("span", {}, "Provisionné"), h("strong", {}, `${euros(s.provisionne)} sur ${euros(p.total)}`)),
           h("div", { class: "ligne-synthese" }, h("span", {}, "Chaque mois"), h("strong", {}, `${euros(s.mensuel)} × ${s.nb}`)),
           h("div", { class: "ligne-synthese" }, h("span", {}, "Prélèvement"), h("strong", {}, p.prelevement ? dateFr(p.prelevement) : "non daté")),

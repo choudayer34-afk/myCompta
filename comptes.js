@@ -67,6 +67,7 @@ export function formCompte(compte = null) {
   const iDefNature = selecteur(NATURES, dflt.nature);
   const iDefExport = selecteur(EXPORT_PAR_DEFAUT, dflt.export);
   const sectionDefauts = h("details", { class: "plus" }, h("summary", {}, "Valeurs par défaut de la saisie"),
+    h("p", { class: "note" }, "Ces valeurs préremplissent le formulaire, le tableau rapide, l'import de relevé, la saisie vocale et les nouvelles échéances de ce compte. Les opérations existantes ne changent pas et tout reste modifiable à la main."),
     champ("Type de saisie", iDefType), champ("Sens", iDefSens), champ("Statut", iDefStatut), champ("Nature", iDefNature), champ("Export (à exporter)", iDefExport));
   const erreur = h("p", { class: "erreur" });
 
