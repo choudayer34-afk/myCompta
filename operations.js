@@ -13,6 +13,7 @@ import { formCloture } from "./clotureui.js";
 import { PERIODES, bornesFiltre } from "./periode.js";
 import { boutonsVue, lireVue, lignesSolde, finDuMois } from "./vuesolde.js";
 import { balayer } from "./balayage.js";
+import { paireDe, paireAcceptee } from "./operationsliees.js";
 
 export { NATURES, STATUTS, formOperation };
 const ICONES = { encours: "○", pointe: "●", annule: "✕" };
@@ -55,7 +56,11 @@ export function monter(conteneur, { id }) {
     if (!cibles.length) return;
     if (!confirm(`Pointer les ${cibles.length} opération(s) affichées ?`)) return;
     const date = aujourdhui();
-    ecrireEnParallele(cibles.map((o) => ["operations", o.id, { statut: "pointe", datePointage: date }])).catch((e) => { console.error(e); alert("Échec du pointage : " + e.message); });
+    // Virements : les opérations liées d'autres comptes, encore en cours, sont proposées aussi
+    const dejaCibles = new Set(cibles.map((o) => o.id));
+    const liees = [...new Map(cibles.map(paireDe).filter((a) => a && a.statut === "encours" && !dejaCibles.has(a.id)).map((a) => [a.id, a])).values()];
+    const avecLiees = liees.length && confirm(`${liees.length} opération(s) liée(s) (virements sur d'autres comptes) sont aussi en cours.\nLes pointer aussi ?`) ? liees : [];
+    ecrireEnParallele([...cibles, ...avecLiees].map((o) => ["operations", o.id, { statut: "pointe", datePointage: date }])).catch((e) => { console.error(e); alert("Échec du pointage : " + e.message); });
   } }, "Tout pointer");
   const rapide = h("div", { class: "rapide cache" });
   const sExport = selecteur([["", "Export : tous"], ["oui", "À exporter"], ["non", "Non exporté"]], "", { "aria-label": "Filtre export" });
@@ -125,6 +130,11 @@ export function monter(conteneur, { id }) {
       maj.date = aujourdhui();
       // Virement : l'autre côté suit la même date
       if (o.virementId) for (const a of etat.operations) if (a.virementId === o.virementId && a.id !== o.id) l.set("operations", a.id, { date: aujourdhui() });
+    }
+    // Virement : propose de pointer aussi l'opération liée (autre compte)
+    if (!pointe) {
+      const liee = paireAcceptee(o);
+      if (liee) l.set("operations", liee.id, { statut: "pointe", datePointage: maj.datePointage, ...(liee.date > aujourdhui() ? { date: aujourdhui() } : {}) });
     }
     l.set("operations", o.id, maj);
     l.envoyer();

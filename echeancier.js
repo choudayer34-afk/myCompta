@@ -6,6 +6,7 @@ import { blocCorrections, caseSuppression, appliquerAuxOps, recaler, supprimerOp
 import * as vueProvisions from "./provisionsui.js";
 import { defautsCompte, exportPourSens } from "./calc.js";
 import { finDuMois } from "./vuesolde.js";
+import { suivreBrouillon } from "./brouillon.js";
 import { NATURES } from "./operations.js";
 import { libelleCategorie } from "./recherche.js";
 
@@ -156,7 +157,11 @@ export function formPlanifiee(p = null) {
   const recapFinal = h("p", { class: "recap-prov" });
   const bVue = h("button", { type: "button", class: "lien" }, "");
   bVue.addEventListener("click", () => { vue = vue === "assistant" ? "complet" : "assistant"; if (!p) ecrireVue(vue); etape = 1; majVue(); });
-  const { dialogue, formulaire } = modale(p ? "Opération planifiée" : "Nouvelle opération planifiée", [bVue, etapes, sec1, sec2, sec3, recapFinal, erreur, actions]);
+  // Brouillon : proposé à la réouverture si la fenêtre a été fermée avant l'enregistrement
+  const brouillon = suivreBrouillon("echeance", { type: iType, nom: iNom, com: iCom, sens: iSens, montant: iMontant, compte: iCompte, dest: iDest, nature: iNature, cat: iCat, freq: iFreq, prochaine: iProchaine, fin: iFin,
+    nombre: iNombre, info: iInfo, exp: iExport, seancesOn: iSeancesOn, tarif: iTarif, jour: iJour, decal: iDecal, fraisM: iFraisM, fraisU: iFraisU },
+    { actif: !p, extra: { lire: () => ({ etape }), appliquer: (x) => { if (vue === "assistant" && x.etape) { etape = x.etape; majVue(); } } } });
+  const { dialogue, formulaire } = modale(p ? "Opération planifiée" : "Nouvelle opération planifiée", [brouillon.banniere, bVue, etapes, sec1, sec2, sec3, recapFinal, erreur, actions]);
   if (p) cType.hidden = true;
   function majVue() {
     const asst = vue === "assistant";
@@ -246,6 +251,7 @@ export function formPlanifiee(p = null) {
       if (c.appliquer) appliquerAuxOps(l, completes, opsNonPointees(p.id).filter((o) => !suppr.has(o.id)));
     }
     l.envoyer();
+    brouillon.effacer();
     dialogue.close();
   });
 }

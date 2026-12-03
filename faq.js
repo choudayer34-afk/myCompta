@@ -32,7 +32,8 @@ export const FAQ = [
   { theme: "Virements", questions: [
     ["Comment faire un virement entre deux comptes ?", "Touche +, choisis « Virement entre comptes », puis le compte source, le compte destination et le montant. Deux opérations liées sont créées, une sur chaque compte. Modifier l'une modifie l'autre."],
     ["Les virements comptent-ils dans mes budgets ?", "Non : un virement n'est ni une dépense ni une recette. Dans la Projection, un virement entre deux comptes sélectionnés s'annule, et un virement vers ou depuis un compte non sélectionné compte comme un vrai mouvement."],
-    ["Comment gérer une épargne mensuelle automatique ?", "Dans Plus > Échéances, crée une échéance de type virement : compte source, destination, montant, fréquence mensuelle et prochaine date. Elle apparaît dans la Projection du compte source et du compte destination."]
+    ["Comment gérer une épargne mensuelle automatique ?", "Dans Plus > Échéances, crée une échéance de type virement : compte source, destination, montant, fréquence mensuelle et prochaine date. Elle apparaît dans la Projection du compte source et du compte destination."],
+    ["Que se passe-t-il quand je pointe un virement ?", "Si l'autre côté du virement (sur l'autre compte) est encore en cours, l'application propose de le pointer aussi. La question est posée au pointage par le rond, depuis la fiche de l'opération, et une seule fois pour toutes les opérations liées avec « Tout pointer » ou l'application d'un relevé. Si tu refuses, l'autre côté reste en cours et se pointe avec son propre relevé."]
   ] },
   { theme: "Échéances", questions: [
     ["Comment créer une dépense qui revient chaque mois ?", "Plus > Échéances, touche +. Indique le nom, le montant, le compte, la fréquence « Mensuel » et la prochaine échéance. Les opérations sont créées automatiquement aux dates prévues."],
@@ -96,7 +97,8 @@ export const FAQ = [
     ["Comment exporter vers Excel ?", "Plus > Export Excel : choisis la période et les comptes. Seules les opérations « Inclure dans l'export » sont reprises si tu actives ce filtre."],
     ["Comment sauvegarder mes données ?", "Plus > Sauvegarde : tu télécharges un fichier complet. Garde-le ailleurs que sur ton téléphone."],
     ["Comment verrouiller l'application ?", "Plus > Verrouillage : choisis le déverrouillage de l'appareil (Face ID) ou un code."],
-    ["L'application fonctionne-t-elle sans réseau ?", "Oui. Tu peux consulter et saisir hors ligne. Les données se synchronisent dès le retour du réseau."]
+    ["L'application fonctionne-t-elle sans réseau ?", "Oui. Tu peux consulter et saisir hors ligne. Les données se synchronisent dès le retour du réseau."],
+    ["Que devient ce que j'ai saisi si je ferme un formulaire par erreur ?", "Pour les nouvelles provisions et les nouvelles échéances, un brouillon est conservé sur l'appareil pendant 7 jours. À la réouverture, un bandeau « Brouillon retrouvé » propose de reprendre ou d'ignorer ; reprendre remet les champs et l'étape de l'assistant. L'enregistrement efface le brouillon. Il reste sur cet appareil et n'est pas synchronisé."]
   ] }
 ];
 

@@ -6,6 +6,7 @@ import { h, modale, champ, selecteur, combo, couleurAuHasard } from "./ui.js";
 import { nomsConnus, associationPour, cleNom } from "./noms.js";
 import { NATURES, STATUTS } from "./constantes.js";
 import { defautsCompte, exportPourSens } from "./calc.js";
+import { descriptionPaire } from "./operationsliees.js";
 import { FREQUENCES, suivante } from "./planning.js";
 import { suggererCategories, mots } from "./suggestion.js";
 
@@ -269,7 +270,12 @@ export function formOperation({ compteId, op = null, modele = null }) {
 
     if (virement) {
       l.set("operations", op.id, { ...commun, montant: signe * m });
-      if (paire) l.set("operations", paire.id, { nom: commun.nom, commentaire: commun.commentaire, date: commun.date, montant: -signe * m });
+      if (paire) {
+        const majPaire = { nom: commun.nom, commentaire: commun.commentaire, date: commun.date, montant: -signe * m };
+        // Pointage du virement : propose de pointer aussi l'opération liée (autre compte)
+        if (statut === "pointe" && op.statut !== "pointe" && paire.statut === "encours" && confirm(`Cette opération est liée à un virement.\nPointer aussi l'opération liée (${descriptionPaire(paire)}) ?`)) { majPaire.statut = "pointe"; majPaire.datePointage = datePointage; }
+        l.set("operations", paire.id, majPaire);
+      }
     } else if (nouveauVirement) {
       if (iCompte.value === iDest.value) { erreur.textContent = "Choisissez deux comptes différents."; return; }
       const vid = nouvelId("operations"), idB = nouvelId("operations");

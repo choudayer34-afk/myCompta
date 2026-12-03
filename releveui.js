@@ -6,6 +6,7 @@ import { h, champ, modale } from "./ui.js";
 import { decoder } from "./importcsv.js";
 import { lireReleve, rapprocher } from "./releve.js";
 import { defautsCompte, exportPourSens } from "./calc.js";
+import { paireDe } from "./operationsliees.js";
 
 const JOUR = 86400000;
 const ecartJours = (a, b) => Math.abs(Date.parse(a + "T12:00:00Z") - Date.parse(b + "T12:00:00Z")) / JOUR;
@@ -163,7 +164,12 @@ export function monter(conteneur) {
     if (!aPointer.length && !aCreer.length) return;
     const jour = aujourdhui();
     const regleExport = defautsCompte(etat.comptes.find((c) => c.id === compteId)).export;
+    // Virements pointés : l'autre côté (autre compte), encore en cours, est proposé une seule fois pour tout le relevé
+    const dejaPointees = new Set(aPointer.map((x) => x.opId));
+    const liees = [...new Map(aPointer.map((x) => paireDe(operation(x.opId))).filter((a) => a && a.statut === "encours" && !dejaPointees.has(a.id)).map((a) => [a.id, a])).values()];
+    const pointerLiees = liees.length > 0 && confirm(`${liees.length} virement(s) pointé(s) ont leur autre côté en cours sur un autre compte.\nPointer aussi ces ${liees.length} opération(s) liée(s) ?`);
     const taches = [
+      ...(pointerLiees ? liees.map((a) => (l) => l.set("operations", a.id, { statut: "pointe", datePointage: jour })) : []),
       ...aPointer.map((x) => (l) => l.set("operations", x.opId, { statut: "pointe", datePointage: jour, ...(x.corriger && montantDiff(x) ? { montant: x.ligne.montant } : {}) })),
       ...aCreer.map((x) => (l) => l.set("operations", nouvelId("operations"), {
         nom: x.nom.trim() || "Opération du relevé", commentaire: "Importé du relevé", date: x.ligne.date, montant: x.ligne.montant, compteId,

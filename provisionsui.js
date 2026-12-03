@@ -7,6 +7,7 @@ import { PARAMS_DEFAUT, bilanDuo, ligneActive, mensualise } from "./duo.js";
 import { aideChamp } from "./infochamp.js";
 import { MODELES_DEFAUT, analyserPhraseProvision, plat } from "./provisionsaide.js";
 import { VERSION } from "./version.js";
+import { suivreBrouillon } from "./brouillon.js";
 import { suivante } from "./planning.js";
 import { blocCorrections, caseSuppression, appliquerAuxOps, recaler, supprimerOps, opsNonPointees } from "./corrections.js";
 import { formPlanifiee } from "./echeancier.js";
@@ -309,7 +310,10 @@ export function formProvision(p = null, base = null) {
   const sections = [sec1, sec2, sec3];
   const bVue = h("button", { type: "button", class: "lien" }, "");
   bVue.addEventListener("click", () => { vue = vue === "assistant" ? "complet" : "assistant"; if (!p) ecrireVue(vue); etape = 1; majVue(); });
-  const { dialogue, formulaire } = modale(p ? "Provision" : "Nouvelle provision", [bVue, etapes, sec1, sec2, sec3, recapFinal, erreur, actions]);
+  // Brouillon : proposé à la réouverture si la fenêtre a été fermée avant l'enregistrement
+  const brouillon = suivreBrouillon("provision", { nom: iNom, total: iTotal, nb: iNb, premier: iPremier, prelev: iPrelev, compte: iCompte, source: iSource, mode: iMode, cat: iCat, creer: iCreer, renouv: iRenouv, cycle: iCycle },
+    { actif: !p, extra: { lire: () => ({ etape }), appliquer: (x) => { if (vue === "assistant" && x.etape) { etape = x.etape; majVue(); } } } });
+  const { dialogue, formulaire } = modale(p ? "Provision" : "Nouvelle provision", [brouillon.banniere, bVue, etapes, sec1, sec2, sec3, recapFinal, erreur, actions]);
   function majVue() {
     const asst = vue === "assistant";
     sections.forEach((sec, i) => { sec.hidden = asst && etape !== i + 1; });
@@ -387,6 +391,7 @@ export function formProvision(p = null, base = null) {
       if (!existante || existante.statut !== "pointe") l.set("operations", fiche.operationId, op);
     }
     ecrireListe(p ? liste().map((x) => (x.id === p.id ? fiche : x)) : [...liste(), fiche], l).envoyer();
+    brouillon.effacer();
     dialogue.close();
   });
 }

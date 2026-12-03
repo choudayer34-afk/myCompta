@@ -20,7 +20,8 @@ const GUIDES = {
     "Glisser une ligne vers la gauche la supprime (fond rouge). Un bandeau « Annuler » reste affiché 5 secondes ; un virement supprime ses deux opérations. Les gestes sont inactifs en mode « Sélectionner ».",
     "Sous chaque montant, le solde du compte après l'opération. Quand le compte passe sous 0, l'opération qui fait basculer est encadrée de rouge (« Le compte passe sous 0 »), et les suivantes restent teintées de rouge tant que le solde est négatif.",
     "« Modifier » > « Valeurs par défaut de la saisie » : type de saisie, sens, statut, nature et export préremplis pour ce compte (formulaire, tableau rapide, relevé, saisie vocale, nouvelles échéances).",
-    "Filtre « Catégorie » : en plus de « Avec / Sans catégorie » et « À classer », choisis une catégorie précise (une catégorie parente inclut ses sous-catégories). Le total des dépenses, des recettes et le net de la catégorie s'affichent au-dessus de la liste ; combine avec le filtre de période pour une année ou un mois."] },
+    "Filtre « Catégorie » : en plus de « Avec / Sans catégorie » et « À classer », choisis une catégorie précise (une catégorie parente inclut ses sous-catégories). Le total des dépenses, des recettes et le net de la catégorie s'affichent au-dessus de la liste ; combine avec le filtre de période pour une année ou un mois.",
+    "Pointer un virement propose aussi de pointer l'opération liée (l'autre côté, sur l'autre compte) si elle est encore en cours : depuis le rond de pointage, depuis la fiche, par « Tout pointer » (une seule question pour toutes les opérations liées) ou depuis l'application d'un relevé."] },
   budgets: { titre: "Budgets", but: "Suivre tes dépenses par catégorie, mois par mois.", points: [
     "Les flèches ‹ › changent de mois.",
     "« Plafonds » : définis un plafond mensuel par catégorie. La barre passe à l'orange puis au rouge quand tu t'en approches.",
@@ -65,7 +66,8 @@ const GUIDES = {
     "Nouvelle échéance : un assistant en 3 étapes (Quoi, Quand, Options) avec un récapitulatif en clair avant l'enregistrement ; « Passer au formulaire complet » affiche tout d'un coup et le choix est mémorisé. La modification d'une échéance existante ouvre le formulaire complet.",
     "Contrôles en direct : si la date de fin précède la prochaine échéance, ou si un virement part et arrive sur le même compte, un message propose la correction en un geste.",
     "Nouvelle provision : des modèles (assurance, taxe, abonnement, semestriel, trimestriel) préremplissent la durée et le renouvellement ; « Enregistrer ces réglages comme modèle » (étape 3) crée tes propres modèles, repérés par une étoile.",
-    "« Dire ou écrire une phrase » : dis par exemple « assurance voiture 1033,20 € par an, prélevée le 15 décembre ». Le nom, le total, la durée, le renouvellement, la date de prélèvement et la catégorie sont reconnus ; « compte commun » rattache la provision à Duo. Un aperçu s'affiche avant de remplir le formulaire."] },
+    "« Dire ou écrire une phrase » : dis par exemple « assurance voiture 1033,20 € par an, prélevée le 15 décembre ». Le nom, le total, la durée, le renouvellement, la date de prélèvement et la catégorie sont reconnus ; « compte commun » rattache la provision à Duo. Un aperçu s'affiche avant de remplir le formulaire.",
+    "Si tu fermes un formulaire de provision ou d'échéance avant d'enregistrer, un brouillon est conservé sur l'appareil pendant 7 jours : à la réouverture, « Brouillon retrouvé » propose de reprendre ou d'ignorer. L'enregistrement efface le brouillon."] },
   categories: { titre: "Catégories", but: "Organiser le classement de tes opérations.", points: [
     "Touche une catégorie pour la modifier : nom, icône, couleur, catégorie parente, aide-mémoire (mots qui aident à la retrouver) et classement « essentielle » ou « confort ».",
     "Touche + pour en créer une. Une sous-catégorie suit le classement de sa catégorie principale.",

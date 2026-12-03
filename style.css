@@ -645,3 +645,7 @@ button.lien { background:none; border:0; color:var(--accent); text-decoration:un
 .chip { padding:4px 12px; border-radius:999px; font-size:.85rem; }
 .chip-perso { display:inline-flex; gap:2px; }
 .chip-x { padding:4px 8px; }
+
+/* v108 : brouillon retrouvé */
+.banniere-brouillon { margin:0 0 10px; padding:8px 10px; border-radius:8px; border:1px dashed var(--accent); background:var(--carte); font-size:.9rem; }
+.banniere-brouillon button { margin-left:6px; }
