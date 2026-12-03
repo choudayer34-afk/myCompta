@@ -117,7 +117,7 @@ export function modificationsMasse(operations, champ, valeur, jour) {
 export function defautsCompte(compte) {
   const c = compte || {};
   return {
-    export: c.defExport || "tous",
+    export: c.defExport || "depenses",
     statut: c.defStatut === "pointe" ? "pointe" : "encours",
     nature: c.defNature || "carte",
     sens: c.defSens === "recette" ? 1 : -1,

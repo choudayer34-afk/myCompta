@@ -333,7 +333,7 @@ export function monter(conteneur, { id }) {
           h("span", { class: "op-texte" }, h("span", { class: "op-nom" }, o.nom),
             h("small", { class: "op-cat" },
               afficherDate ? h("span", { class: "op-date" }, `${dateFr(o.date)}${o.date > aujourdhui() ? " (à venir)" : ""} · `) : null,
-              o.aExporter && o.statut !== "annule" ? h("span", { class: "op-export", title: "À exporter" }, "📤") : null, libCat),
+              o.aExporter && o.statut !== "annule" ? h("span", { class: "op-export", title: "À exporter : compte dans le Duo" }, "📤") : null, libCat),
             o.passeSous0 ? h("small", { class: "op-alerte" }, `⚠ Le compte passe sous 0 (solde ${euros(o.solde)})`) : null),
           h("span", { class: "op-droite" },
             h("span", { class: "montant op-montant " + (o.montant < 0 ? "neg" : "pos") }, euros(o.montant)),

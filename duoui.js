@@ -1,5 +1,6 @@
 // Écran « Duo » : gestion à deux (recettes, provision du compte commun, dépenses du mois, qui doit quoi).
-import { etat, pret, lot, nouvelId, serverTimestamp } from "./store.js";
+import { etat, pret, lot, nouvelId, serverTimestamp, ecrireEnParallele } from "./store.js";
+import { planAlignement, phraseAlignement } from "./duoalign.js";
 import { euros, aujourdhui, moisFr, versCentimes, versSaisie, sansAccent } from "./format.js";
 import { lireLignesCollees } from "./duocollage.js";
 import { h, modale, champ, selecteur } from "./ui.js";
@@ -298,10 +299,22 @@ export function monter(conteneur) {
   const montants = () => [...recurrentes().map((r) => r.montant), ...montantsSaisis()];
   const persoDe = (cle) => Math.abs(docMois(mois)[cle] || 0);
 
-  const optsMois = () => { const d = docMois(mois); return { exclus: d.exclus || [], inclus: d.inclus || [] }; };
-  function retirer(id) { const o = optsMois(); enregistrerMois({ exclus: [...new Set([...o.exclus, id])], inclus: o.inclus.filter((x) => x !== id) }); }
+  // Alignement : « à exporter » est l'unique source du Duo (retirer = décocher l'export, ajouter ou déduire = le cocher)
+  const aligne = () => !!params().exportAligne;
+  const optsMois = () => { const d = docMois(mois); return { exclus: d.exclus || [], inclus: d.inclus || [], aligne: aligne() }; };
+  const majExport = (id, valeur) => { const l = lot(); l.set("operations", id, { aExporter: valeur }); l.envoyer(); };
+  function retirer(id) { if (aligne()) return majExport(id, false); const o = optsMois(); enregistrerMois({ exclus: [...new Set([...o.exclus, id])], inclus: o.inclus.filter((x) => x !== id) }); }
   function remettre(id) { const o = optsMois(); enregistrerMois({ exclus: o.exclus.filter((x) => x !== id) }); }
-  function ajouter(id) { const o = optsMois(); enregistrerMois({ inclus: [...new Set([...o.inclus, id])], exclus: o.exclus.filter((x) => x !== id) }); }
+  function ajouter(id) { if (aligne()) return majExport(id, true); const o = optsMois(); enregistrerMois({ inclus: [...new Set([...o.inclus, id])], exclus: o.exclus.filter((x) => x !== id) }); }
+  // Bascule unique vers ce fonctionnement : l'export des opérations est mis en accord avec ce qui compte aujourd'hui dans le Duo
+  async function aligner() {
+    const plan = planAlignement(etat.operations, etat.planifiees, etat.reglages);
+    if (!confirm(`Aligner « à exporter » sur le Duo ?\n${phraseAlignement(plan.resume)}\nLes montants du Duo ne changent pas.`)) return;
+    try {
+      if (plan.ecritures.length) await ecrireEnParallele(plan.ecritures);
+      const l = lot(); l.set("reglages", "duo", { exportAligne: true }); await l.envoyer();
+    } catch (e) { console.error(e); alert("Échec de l'alignement : " + e.message); }
+  }
 
   function ajouterRecurrente(nom, montant) {
     const P = params();
@@ -390,11 +403,15 @@ export function monter(conteneur) {
       : "Les comptes sont équilibrés";
     const sansReglage = !P.brutChr && !P.brutAle;
     return [
+      aligne() ? null : h("div", { class: "carte" }, h("h3", { class: "titre-carte" }, "À exporter = Duo"),
+        h("p", { class: "note" }, "Une dépense « à exporter » compte dans « Détail des dépenses », un remboursement « à exporter » est déduit ; retirer ou ajouter une opération ici ne ferait plus qu'un avec la case « à exporter ». L'application peut aligner l'export de tes opérations sur ce qui compte aujourd'hui dans le Duo : les montants ne changent pas."),
+        h("div", { class: "actions" }, h("button", { type: "button", onclick: () => aligner() }, "Aligner « à exporter » sur le Duo"))),
       h("div", { class: "carte", "data-resume": b.depTotal ? doit : "aucune dépense" }, h("h3", { class: "titre-carte" }, "Qui doit quoi"), h("p", {}, h("strong", {}, b.depTotal ? doit : "Aucune dépense partagée ce mois-ci")),
         sansReglage ? h("div", {}, h("p", { class: "note" }, "Renseigne d'abord les salaires : sans eux, la répartition est de 50/50."), h("div", { class: "actions" }, h("button", { type: "button", onclick: () => formParametres() }, "Renseigner les salaires"))) : null,
         L(`Dépenses payées par ${P.nomChr}`, euros(b.depChr)), L(`Dépenses payées par ${P.nomAle}`, euros(b.depAle)), L("Total partagé", euros(b.depTotal)),
+        aligne() ? h("p", { class: "note" }, "« À exporter » = ce qui compte ici. Retirer décoche l'export de l'opération, ajouter ou déduire le coche.") : null,
         detail(`Détail des dépenses : ${P.nomChr}`, parCompte(operationsPartagees(etat.operations, mois, optsMois()), (o) => [dateCourte(o.date), `${o.nom}${nomCat(o.categorieId) ? " · " + nomCat(o.categorieId) : ""}${o.montant > 0 ? " (remboursement)" : ""}`, -o.montant, { libelle: "Retirer", fait: () => retirer(o.id) }]), "chr"),
-        detail("Retirées du duo", parCompte(operationsRetirees(etat.operations, mois, optsMois()), (o) => [dateCourte(o.date), o.nom, -o.montant, { libelle: "Remettre", fait: () => remettre(o.id) }]), "retirees"),
+        aligne() ? null : detail("Retirées du duo", parCompte(operationsRetirees(etat.operations, mois, optsMois()), (o) => [dateCourte(o.date), o.nom, -o.montant, { libelle: "Remettre", fait: () => remettre(o.id) }]), "retirees"),
         detail("Déduire un remboursement", parCompte(remboursementsPossibles(etat.operations, mois, optsMois()), (o) => [dateCourte(o.date), `${o.nom}${nomCat(o.categorieId) ? " · " + nomCat(o.categorieId) : ""}`, o.montant, { libelle: "Déduire", fait: () => ajouter(o.id) }]), "rembs"),
         detail("Ajouter une dépense manquante", parCompte(operationsManquantes(etat.operations, mois, optsMois()), (o) => [dateCourte(o.date), o.nom, -o.montant, { libelle: "Ajouter", fait: () => ajouter(o.id) }]), "manquantes"),
         detail(`Détail des dépenses : ${P.nomAle}`, [...recurrentes().map((r) => ["", `${r.nom || "Dépense"} (récurrente)`, r.montant]), ...montantsSaisis().map((m, i) => ["", `Dépense ${i + 1}`, m])], "ale"),

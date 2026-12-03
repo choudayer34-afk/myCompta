@@ -106,7 +106,8 @@ const GUIDES = {
     "« Bilan graphique » : recettes et dépenses sur 12 mois, reste de chaque mois avec sa tendance, composition des dépenses. Touche un graphique pour lire un mois ; « Voir en tableau » donne les mêmes chiffres.",
     "Chaque bloc se replie et se déplie en touchant son titre. Replié, il n'affiche que l'information importante ; ton choix est mémorisé.",
     "Une ligne marquée d'un liseré est suivie par une provision (Échéances > Provisions). Ne la supprime pas : au renouvellement, l'ancien cycle est fermé (mois de fin) et un nouveau est ouvert (mois de début), donc les mois passés ne changent pas.",
-    "Dans « Modifier les lignes » : une fiche par ligne (nom entier, prix, périodicité, répartition, crédit). « Dupliquer » copie une ligne, « Coller des lignes… » en ajoute plusieurs d'un coup (nom ; montant ; /mois ou /an ou avis ; répartition), avec un aperçu avant l'ajout, et un champ filtre retrouve une ligne par son nom."] }
+    "Dans « Modifier les lignes » : une fiche par ligne (nom entier, prix, périodicité, répartition, crédit). « Dupliquer » copie une ligne, « Coller des lignes… » en ajoute plusieurs d'un coup (nom ; montant ; /mois ou /an ou avis ; répartition), avec un aperçu avant l'ajout, et un champ filtre retrouve une ligne par son nom.",
+    "« À exporter » et le Duo ne font qu'un : une dépense « à exporter » compte dans « Détail des dépenses », une recette « à exporter » est déduite comme remboursement. « Retirer » décoche l'export de l'opération (elle passe alors dans « Ajouter une dépense manquante »), « Ajouter » ou « Déduire » le coche. Le bandeau « Aligner » convertit l'existant sans changer les montants."] }
 };
 
 export function cleGuide(hash) {

@@ -81,7 +81,7 @@ export const FAQ = [
   ] },
   { theme: "Duo (comptabilité à deux)", questions: [
     ["Comment renseigner les salaires ?", "Plus > Duo > Paramètres : noms, salaires bruts, coefficient brut vers net. Tu peux ajouter un historique : chaque ligne donne le salaire à partir d'un mois. La répartition suit les revenus nets."],
-    ["Quelles dépenses comptent dans le Duo ?", "Tes opérations du mois marquées « Inclure dans l'export ». Dans le détail, « ✕ » retire une opération en trop, et « + » ajoute une opération qui manque."],
+    ["Quelles dépenses comptent dans le Duo ?", "Tes opérations du mois marquées « à exporter » : « à exporter » et le Duo ne font qu'un. Une dépense « à exporter » compte dans « Détail des dépenses » ; une recette « à exporter » est déduite comme remboursement. Dans le détail, « ✕ » décoche l'export d'une opération en trop (elle passe dans « Ajouter une dépense manquante »), « + » coche l'export d'une opération qui manque. Au premier passage, le bandeau « Aligner « à exporter » sur le Duo » convertit tes retraits et ajouts d'avant sans changer les montants."],
     ["Comment tenir compte d'un remboursement ?", "Dans « Déduire un remboursement », touche + sur la recette concernée : elle vient en déduction des dépenses partagées."],
     ["Comment saisir les dépenses de l'autre personne ?", "Dans la grille « Dépenses saisies » : un montant par ligne, Entrée pour passer à la suivante. Tu peux aussi copier plusieurs cellules d'Excel et les coller d'un coup ; la virgule décimale est comprise."],
     ["Comment répéter une dépense chaque mois ?", "Dans « Dépenses récurrentes », crée la dépense : elle est reprise chaque mois jusqu'à ce que tu la retires."],

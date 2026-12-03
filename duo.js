@@ -59,19 +59,21 @@ export function repartLigne(l, p) {
 const duMois = (o, mois) => !o.virementId && o.statut !== "annule" && String(o.date || "").slice(0, 7) === mois;
 const parDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 
-export function operationsPartagees(operations, mois, { exclus = [], inclus = [] } = {}) {
+// Depuis l'alignement (`aligne`), seul « à exporter » compte : dépense « à exporter » = dépense du duo, recette « à exporter » = remboursement déduit.
+export function operationsPartagees(operations, mois, { exclus = [], inclus = [], aligne = false } = {}) {
+  if (aligne) return operations.filter((o) => duMois(o, mois) && o.aExporter && o.montant !== 0).sort(parDate);
   return operations.filter((o) => duMois(o, mois) && !exclus.includes(o.id) &&
     (o.montant < 0 ? (o.aExporter || inclus.includes(o.id)) : (o.montant > 0 && inclus.includes(o.id)))).sort(parDate);
 }
 // Dépenses retirées à la main (marquées « à exporter » mais exclues du duo)
-export const operationsRetirees = (operations, mois, { exclus = [] } = {}) =>
+export const operationsRetirees = (operations, mois, { exclus = [], aligne = false } = {}) => aligne ? [] :
   operations.filter((o) => duMois(o, mois) && o.montant < 0 && o.aExporter && exclus.includes(o.id)).sort(parDate);
 // Dépenses du mois qui ne comptent pas encore (non marquées, non ajoutées)
-export const operationsManquantes = (operations, mois, { inclus = [] } = {}) =>
-  operations.filter((o) => duMois(o, mois) && o.montant < 0 && !o.aExporter && !inclus.includes(o.id)).sort(parDate);
+export const operationsManquantes = (operations, mois, { inclus = [], aligne = false } = {}) =>
+  operations.filter((o) => duMois(o, mois) && o.montant < 0 && !o.aExporter && (aligne || !inclus.includes(o.id))).sort(parDate);
 // Entrées du mois pouvant être déduites comme remboursement (pas encore déduites)
-export const remboursementsPossibles = (operations, mois, { inclus = [] } = {}) =>
-  operations.filter((o) => duMois(o, mois) && o.montant > 0 && !inclus.includes(o.id)).sort(parDate);
+export const remboursementsPossibles = (operations, mois, { inclus = [], aligne = false } = {}) =>
+  operations.filter((o) => duMois(o, mois) && o.montant > 0 && (aligne ? !o.aExporter : !inclus.includes(o.id))).sort(parDate);
 
 export const depensesPartagees = (operations, mois, opts) => operationsPartagees(operations, mois, opts).reduce((s, o) => s - o.montant, 0);
 
@@ -151,10 +153,11 @@ export function capaciteEmprunt({ net, creditExistant = 0, taux = 0, ans = 20, a
 // `qui` : "chr", "ale" ou "tous". Les mois sans aucune saisie ni opération ne comptent que la provision (reel = false).
 export function serieDuo({ params, operations = [], reglages = [], mois, n = 12, decale, qui = "tous" }) {
   const serie = [];
+  const aligne = !!((reglages.find((r) => r.id === "duo") || {}).exportAligne);
   for (let k = n - 1; k >= 0; k--) {
     const m = decale(mois, -k);
     const d = reglages.find((r) => r.id === "duo_" + m) || {};
-    const opts = { exclus: d.exclus || [], inclus: d.inclus || [] };
+    const opts = { exclus: d.exclus || [], inclus: d.inclus || [], aligne };
     const ops = operationsPartagees(operations, m, opts);
     const ale = [...recurrentesDuMois(params, m).map((r) => r.montant), ...(d.ale || [])];
     const persoChr = Math.abs(d.persoChr || 0), persoAle = Math.abs(d.persoAle || 0);
