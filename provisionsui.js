@@ -1,6 +1,6 @@
 // Onglet « Provisions » des Budgets : combien je mets de côté, où j'en suis, quand l'avis sera prélevé.
 import { etat, pret, lot, nouvelId, serverTimestamp, categoriesTriees, comparerComptes } from "./store.js";
-import { euros, versCentimes, versSaisie, aujourdhui, dateFr } from "./format.js";
+import { euros, versCentimes, versSaisie, aujourdhui, dateFr, sansAccent } from "./format.js";
 import { h, modale, champ, selecteur } from "./ui.js";
 import { situationProvision, syntheseProvisions, datesVersements, mensualiteProvision, provisionneAu, renouveler, ajouterMois, planVersements, phraseProvision, fermerLignesDuo, lignesDuoCycle, annulerLignesDuo, modelesDuo } from "./provisions.js";
 import { PARAMS_DEFAUT, bilanDuo, ligneActive, mensualise } from "./duo.js";
@@ -15,22 +15,32 @@ const nomCompte = (id) => { const c = etat.comptes.find((x) => x.id === id); ret
 const lignesDuo = () => (((etat.reglages.find((r) => r.id === "duo")) || {}).lignes || []).map((x) => ({ ...x }));
 const ecrireListe = (nouvelle, l = lot()) => { l.set("reglages", "provisions", { liste: nouvelle }); return l; };
 
+// Valeurs de départ pour dupliquer une provision : même montant, dates décalées d'un cycle.
+const copieDe = (p) => {
+  const cy = p.cycle || p.nb;
+  return { nom: `${p.nom} (copie)`, total: p.total, nb: p.nb, premier: ajouterMois(p.premier, cy, +p.premier.slice(8, 10)),
+    prelevement: p.prelevement ? ajouterMois(p.prelevement, cy, +p.prelevement.slice(8, 10)) : "", compteId: p.compteId, sourceId: p.sourceId,
+    categorieId: p.categorieId, renouvelable: !!p.renouvelable, cycle: p.cycle, mode: p.mode === "duo" ? "duo" : "propre" };
+};
+
 // Provision à l'origine d'une échéance (ou null).
 export const provisionDeEcheance = (echeanceId) => (echeanceId ? liste().find((x) => x.echeanceId === echeanceId) || null : null);
 
-export function formProvision(p = null) {
+// p : provision à modifier ; base : valeurs de départ d'une nouvelle provision (duplication).
+export function formProvision(p = null, base = null) {
+  const dv = p || base || {};
   const comptes = etat.comptes.filter((c) => !c.archive || c.id === p?.compteId).sort(comparerComptes);
   const optComptes = comptes.map((c) => [c.id, c.nom]);
-  const iNom = h("input", { type: "text", required: true, value: p?.nom || "", placeholder: "Ex. Assurance habitation 2027" });
-  const iTotal = h("input", { type: "text", inputmode: "decimal", required: true, value: p ? versSaisie(p.total) : "", placeholder: "1200,00" });
-  const iNb = h("input", { type: "number", min: "1", max: "120", required: true, value: p?.nb || 12 });
-  const iPremier = h("input", { type: "date", required: true, value: p?.premier || aujourdhui() });
-  const iPrelev = h("input", { type: "date", required: true, value: p?.prelevement || "" });
-  const iCompte = selecteur(optComptes, p?.compteId || (comptes[0] || {}).id);
-  const iSource = selecteur([["", "Aucun : le versement est une recette du compte"], ...optComptes], p?.sourceId || "");
+  const iNom = h("input", { type: "text", value: dv.nom || "", placeholder: "Ex. Assurance habitation 2027" });
+  const iTotal = h("input", { type: "text", inputmode: "decimal", value: dv.total ? versSaisie(dv.total) : "", placeholder: "1200,00" });
+  const iNb = h("input", { type: "number", min: "1", max: "120", value: dv.nb || 12 });
+  const iPremier = h("input", { type: "date", value: dv.premier || aujourdhui() });
+  const iPrelev = h("input", { type: "date", value: dv.prelevement || "" });
+  const iCompte = selecteur(optComptes, dv.compteId || (comptes[0] || {}).id);
+  const iSource = selecteur([["", "Aucun : le versement est une recette du compte"], ...optComptes], dv.sourceId || "");
   const cSource = champ("Versement depuis le compte (facultatif)", iSource);
   // Versement : échéance propre, ou ligne de la provision du compte commun (Duo)
-  const iMode = selecteur([["propre", "Échéance propre"], ["duo", "Dans la provision du compte commun (Duo)"]], p?.mode || "propre");
+  const iMode = selecteur([["propre", "Échéance propre"], ["duo", "Dans la provision du compte commun (Duo)"]], dv.mode || "propre");
   const dejaLiee = p && p.mode === "duo";
   const nomsDuo = { ...PARAMS_DEFAUT, ...((etat.reglages.find((r) => r.id === "duo")) || {}) };
   const moisCourant = aujourdhui().slice(0, 7);
@@ -54,36 +64,72 @@ export function formProvision(p = null) {
   const iNouvelle = h("input", { type: "checkbox", checked: !dejaLiee && !libres.length ? true : null });
   const iRepart = selecteur([["prorata", "Prorata des salaires"], ["5050", "50/50"], ["chr", "100 % " + nomsDuo.nomChr], ["ale", "100 % " + nomsDuo.nomAle]], "prorata");
   const indiceLignes = h("p", { class: "note" });
+  const iRecherche = h("input", { type: "search", placeholder: "Filtrer les lignes (ex. voiture)", autocomplete: "off" });
+  const listeLignes = h("div", {});
+  const racine = (nom) => { const i = (nom || "").indexOf("-"); return i > 0 ? nom.slice(0, i).trim() : "Autres"; };
+  const motsNom = () => sansAccent(iNom.value).split(/[^a-z0-9]+/).filter((m) => m.length > 2);
+  // Affichage : lignes rattachées, puis suggérées d'après le nom de la provision, puis le reste regroupé par préfixe (avant le tiret)
+  const rendreLignes = () => {
+    const q = sansAccent(iRecherche.value).trim();
+    const vues = casesLignes.filter((e) => !q || q.split(/\s+/).every((m) => sansAccent(e.x.nom || "").includes(m)));
+    const mots = motsNom();
+    const rattachees = vues.filter((e) => e.lie);
+    const suggerees = vues.filter((e) => !e.lie && mots.length && mots.some((m) => sansAccent(e.x.nom || "").includes(m)));
+    const reste = vues.filter((e) => !e.lie && !suggerees.includes(e));
+    const groupes = new Map();
+    for (const e of reste) { const r = racine(e.x.nom); if (!groupes.has(r)) groupes.set(r, []); groupes.get(r).push(e); }
+    const noeuds = [];
+    const section = (titre, liste) => { if (liste.length) noeuds.push(h("h4", { class: "groupe-duo" }, titre), ...liste.map((e) => e.node)); };
+    section("Rattachées", rattachees);
+    section("Suggérées d'après le nom", suggerees);
+    for (const [r, liste] of [...groupes.entries()].sort((x, y) => x[0].localeCompare(y[0], "fr"))) section(r, liste);
+    listeLignes.replaceChildren(...(noeuds.length ? noeuds : [h("p", { class: "vide" }, casesLignes.length ? "Aucune ligne ne correspond." : "Aucune ligne dans le tableau Duo.")]));
+  };
+  rendreLignes();
+  const cochees = () => casesLignes.filter((e) => e.c.checked).map((e) => e.x);
+  const bTotal = h("button", { type: "button", class: "sec" }, "");
+  const bNom = h("button", { type: "button", class: "sec" }, "");
+  bTotal.hidden = true; bNom.hidden = true;
+  bTotal.addEventListener("click", () => { const m = cochees().reduce((t, x) => t + mensualise(x), 0); const nb = courant().nb || 12; iTotal.value = versSaisie(Math.round(m * nb)); iNb.value = String(nb); aff(); majIndiceLignes(); majRecap(); });
+  bNom.addEventListener("click", () => { const x = cochees()[0]; if (x) { iNom.value = x.nom; rendreLignes(); majIndiceLignes(); majRecap(); } });
   const zoneDuo = h("div", {},
     dejaLiee ? h("p", { class: "note" }, "Cette provision est suivie dans les lignes de « Provision du compte commun » (Duo). Les lignes rattachées sont cochées ; décoche une ligne pour la détacher, coche-en d'autres pour les rattacher.") : null,
     dejaLiee ? h("p", { class: "note" }, casesLignes.some((e) => e.lie) ? `Lignes rattachées : ${casesLignes.filter((e) => e.lie).map((e) => e.x.nom || "(sans nom)").join(", ")}.` : `Aucune ligne rattachée trouvée dans Duo : coche celles à rattacher ci-dessous. (application ${VERSION})`) : null,
     h("p", { class: "note" }, "Rattache une ou plusieurs lignes de la provision du compte commun : leurs montants s'additionnent."),
-    ...(casesLignes.length ? casesLignes.map((x) => x.node) : [h("p", { class: "vide" }, "Aucune ligne dans le tableau Duo.")]),
+    iRecherche, listeLignes,
     nbTerminees ? h("p", { class: "note" }, `${nbTerminees} ligne(s) de cycles terminés restent dans Duo pour l'historique.`) : null,
     dejaLiee ? null : h("label", { class: "case" }, iNouvelle, "Créer une nouvelle ligne pour cette provision"),
     dejaLiee ? null : champ("Répartition de la nouvelle ligne", iRepart),
-    indiceLignes,
+    indiceLignes, h("div", { class: "actions" }, bTotal, bNom),
     h("p", { class: "note" }, "Aucune échéance mensuelle n'est créée : le versement est déjà dans la provision du compte commun. Le prélèvement prévu reste créé si la case ci-dessous est cochée."));
-  // Cohérence entre les lignes cochées et la mensualité de la provision (appelée après l'initialisation du formulaire)
+  // Cohérence entre les lignes cochées et la mensualité de la provision, et raccourcis de saisie (appelée après l'initialisation du formulaire)
   const majIndiceLignes = () => {
-    const toutes = casesLignes.filter((e) => e.c.checked).map((e) => e.x);
+    const toutes = cochees();
+    bTotal.hidden = !toutes.length; bNom.hidden = !toutes.length || !!iNom.value.trim();
     if (!toutes.length) { indiceLignes.textContent = ""; return; }
     const mensuel = toutes.reduce((t, x) => t + mensualise(x), 0);
     const c = courant();
     const attendu = c.nb ? Math.round(c.total / c.nb) : 0;
     indiceLignes.textContent = `Lignes rattachées : ${euros(mensuel)} par mois au total. Provision : ${euros(attendu)} par mois${Math.abs(mensuel - attendu) > 1 ? " : écart à vérifier." : " : cohérent."}`;
+    bTotal.textContent = `Reprendre le total des lignes : ${euros(Math.round(mensuel * (c.nb || 12)))} (${euros(mensuel)} × ${c.nb || 12} mois)`;
+    bNom.textContent = `Nommer la provision « ${toutes[0].nom || "(sans nom)"} »`;
   };
-  for (const e of casesLignes) e.c.addEventListener("change", () => majIndiceLignes());
+  for (const e of casesLignes) e.c.addEventListener("change", () => { majIndiceLignes(); majRecap(); });
   for (const e of [iTotal, iNb]) e.addEventListener("input", () => majIndiceLignes());
-  queueMicrotask(majIndiceLignes);
+  iRecherche.addEventListener("input", rendreLignes);
+  iNom.addEventListener("input", () => { rendreLignes(); majIndiceLignes(); });
+  queueMicrotask(() => { majIndiceLignes(); majRecap(); });
   const majMode = () => { zoneDuo.hidden = iMode.value !== "duo"; cSource.hidden = iMode.value === "duo"; };
   iMode.addEventListener("change", majMode);
   majMode();
-  const iCat = selecteur([["", "— aucune —"], ...categoriesTriees(false, p?.categorieId).map((c) => [c.id, c.libelle])], p?.categorieId || "");
+  const iCat = selecteur([["", "— aucune —"], ...categoriesTriees(false, dv.categorieId).map((c) => [c.id, c.libelle])], dv.categorieId || "");
   const iCreer = h("input", { type: "checkbox", checked: p ? !!(p.echeanceId || p.operationId) : true });
-  const iRenouv = h("input", { type: "checkbox", checked: p ? !!p.renouvelable : false });
-  const iCycle = h("input", { type: "number", min: "1", max: "120", value: p?.cycle || p?.nb || 12 });
+  const iRenouv = h("input", { type: "checkbox", checked: !!dv.renouvelable });
+  const iCycle = h("input", { type: "number", min: "1", max: "120", value: dv.cycle || dv.nb || 12 });
   const indice = h("p", { class: "note" });
+  const bPropose = h("button", { type: "button", class: "sec" }, "");
+  bPropose.hidden = true;
+  const recapFinal = h("p", { class: "recap-prov" });
   const erreur = h("p", { class: "erreur" });
   const courant = () => ({ total: Math.abs(versCentimes(iTotal.value) || 0), nb: Math.floor(Number(iNb.value)) || 0, premier: iPremier.value });
   function aff() {
@@ -91,15 +137,30 @@ export function formProvision(p = null) {
     const m = mensualiteProvision(c);
     const d = c.nb && c.premier ? datesVersements(c) : [];
     indice.textContent = m && d.length ? `${euros(m)} par mois du ${dateFr(d[0])} au ${dateFr(d[d.length - 1])}.` + (c.total - m * c.nb ? ` Écart d'arrondi : ${euros(c.total - m * c.nb)}.` : "") : "";
-    if (!p && !iPrelev.value && d.length) iPrelev.placeholder = dateFr(suivante(d[d.length - 1], "mensuel", +c.premier.slice(8, 10)));
+    const propose = d.length ? suivante(d[d.length - 1], "mensuel", +c.premier.slice(8, 10)) : "";
+    if (!p && !iPrelev.value && propose) iPrelev.placeholder = dateFr(propose);
+    bPropose.hidden = !!iPrelev.value || !propose;
+    if (propose) { bPropose.textContent = "Utiliser la date proposée : " + dateFr(propose); bPropose.onclick = () => { iPrelev.value = propose; aff(); majRecap(); }; }
   }
-  for (const e of [iTotal, iNb, iPremier]) e.addEventListener("input", aff);
+  // Récapitulatif en clair de ce qui sera créé
+  function majRecap() {
+    const c = courant();
+    if (!c.total || !c.nb || !c.premier) { recapFinal.textContent = ""; return; }
+    const m = mensualiteProvision(c), d = datesVersements(c), n = cochees().length;
+    const lieu = iMode.value === "duo" ? `dans la provision du compte commun (${n} ligne${n > 1 ? "s" : ""} rattachée${n > 1 ? "s" : ""})` : `échéance mensuelle vers ${nomCompte(iCompte.value)}`;
+    recapFinal.textContent = `${c.nb} versement${c.nb > 1 ? "s" : ""} de ${euros(m)} du ${dateFr(d[0])} au ${dateFr(d[d.length - 1])}, ${lieu}` + (iPrelev.value ? ` · prélèvement de ${euros(c.total)} le ${dateFr(iPrelev.value)}` : "") + ".";
+  }
+  for (const e of [iTotal, iNb, iPremier, iPrelev]) e.addEventListener("input", () => { aff(); majRecap(); });
+  for (const e of [iMode, iCompte]) e.addEventListener("change", () => majRecap());
   aff();
   const corr = p && p.echeanceId ? blocCorrections(p.echeanceId) : { noeud: null, valeurs: () => ({}) };
   const supp = p && p.echeanceId ? caseSuppression(p.echeanceId) : { noeud: null, coche: () => false, ops: [], nb: 0 };
   const opPrelev = p && p.operationId ? etat.operations.find((o) => o.id === p.operationId && o.statut === "encours") : null;
   const casePrelev = opPrelev ? h("label", { class: "case" }, h("input", { type: "checkbox", id: "supp-prelev" }), "Supprimer aussi le prélèvement prévu (non pointé)") : null;
-  const actions = h("div", { class: "actions" }, h("button", { type: "submit" }, "Enregistrer"),
+  const btnSave = h("button", { type: "submit" }, "Enregistrer");
+  const bPrec = h("button", { type: "button", class: "sec", onclick: () => allerA(etape - 1) }, "‹ Précédent");
+  const bSuiv = h("button", { type: "button", onclick: () => suivant() }, "Suivant ›");
+  const actions = h("div", { class: "actions" }, bPrec, bSuiv, btnSave,
     h("button", { type: "button", class: "sec", onclick: () => dialogue.close() }, "Annuler"),
     p && h("button", { type: "button", class: "danger", onclick: () => {
       const avecVersements = supp.coche(), avecPrelev = !!(casePrelev && casePrelev.querySelector("input").checked);
@@ -112,19 +173,55 @@ export function formProvision(p = null) {
       ecrireListe(liste().filter((x) => x.id !== p.id), l).envoyer();
       dialogue.close();
     } }, "Supprimer"));
-  const { dialogue, formulaire } = modale(p ? "Provision" : "Nouvelle provision", [
-    champ("Nom", iNom), champ("Total de l'avis (€)", iTotal), champ("Nombre de mois de versement", iNb),
-    champ("Premier versement", iPremier), indice, champ("Date du prélèvement de l'avis", iPrelev),
+  const lireVue = () => { try { return localStorage.getItem("compta.provision.vue") === "complet" ? "complet" : "assistant"; } catch (e) { return "assistant"; } };
+  const ecrireVue = (v) => { try { localStorage.setItem("compta.provision.vue", v); } catch (e) { /* sans effet */ } };
+  let vue = p ? "complet" : lireVue();   // la modification d'une provision existante ouvre le formulaire complet
+  let etape = 1;
+  const titresEtapes = ["Quoi", "Quand", "Comment"];
+  const etapes = h("p", { class: "etapes" });
+  const bDepuisDuo = h("button", { type: "button", class: "sec", onclick: () => { iMode.value = "duo"; majMode(); majRecap(); if (vue === "assistant") { etape = 3; majVue(); } } }, "Partir de lignes du compte commun (Duo)…");
+  const aideRenouv = aideChamp("Renouvelable et durée du cycle", h("p", {}, "Une provision renouvelable repart après chaque prélèvement : les dates avancent de la durée du cycle (12 mois pour un avis annuel, 3 ou 6 pour une période plus courte)."), h("p", {}, "Le cycle peut commencer n'importe quel mois : ce sont les dates du premier versement et du prélèvement qui le définissent."));
+  const aideMode = aideChamp("Échéance propre ou compte commun ?", h("p", {}, "Échéance propre : l'application crée une échéance mensuelle qui verse la provision sur le compte choisi."), h("p", {}, "Compte commun : le versement est déjà compris dans les deux versements mensuels de la provision du compte commun (Duo). Aucune échéance n'est créée ; la provision est suivie à partir des lignes Duo rattachées (une ou plusieurs)."));
+  const avancees = h("details", { class: "plus" }, h("summary", {}, "Options avancées : renouvellement"),
     h("label", { class: "case" }, iRenouv, "Renouvelable : le cycle repart après chaque prélèvement"),
-    champ("Durée du cycle (mois) : décalage des dates au renouvellement", iCycle),
-    aideChamp("Renouvelable et durée du cycle", h("p", {}, "Une provision renouvelable repart après chaque prélèvement : les dates avancent de la durée du cycle (12 mois pour un avis annuel, 3 ou 6 pour une période plus courte)."), h("p", {}, "Le cycle peut commencer n'importe quel mois : ce sont les dates du premier versement et du prélèvement qui le définissent.")),
-    champ("Versement", iMode),
-    aideChamp("Échéance propre ou compte commun ?", h("p", {}, "Échéance propre : l'application crée une échéance mensuelle qui verse la provision sur le compte choisi."), h("p", {}, "Compte commun : le versement est déjà compris dans les deux versements mensuels de la provision du compte commun (Duo). Aucune échéance n'est créée ; la provision est suivie à partir des lignes Duo rattachées (une ou plusieurs).")),
-    zoneDuo, champ("Compte qui reçoit la provision", iCompte), cSource, champ("Catégorie du prélèvement (facultatif)", iCat),
+    champ("Durée du cycle (mois) : décalage des dates au renouvellement", iCycle), aideRenouv);
+  avancees.open = !!dv.renouvelable;
+  const sec1 = h("div", {}, champ("Nom", iNom), champ("Total de l'avis (€)", iTotal), champ("Catégorie du prélèvement (facultatif)", iCat), p ? null : bDepuisDuo);
+  const sec2 = h("div", {}, champ("Nombre de mois de versement", iNb), champ("Premier versement", iPremier), indice,
+    champ("Date du prélèvement de l'avis", iPrelev), bPropose, avancees);
+  const sec3 = h("div", {}, champ("Versement", iMode), aideMode, zoneDuo, champ("Compte qui reçoit la provision", iCompte), cSource,
     h("label", { class: "case" }, iCreer, p ? "Mettre à jour l'échéance mensuelle et le prélèvement" : "Créer l'échéance mensuelle et le prélèvement dans mes comptes"),
-    h("p", { class: "note" }, "Les opérations créées ne sont pas marquées « à exporter »."), corr.noeud, supp.noeud, casePrelev, erreur, actions]);
+    h("p", { class: "note" }, "Les opérations créées ne sont pas marquées « à exporter »."), corr.noeud, supp.noeud, casePrelev);
+  const sections = [sec1, sec2, sec3];
+  const bVue = h("button", { type: "button", class: "lien" }, "");
+  bVue.addEventListener("click", () => { vue = vue === "assistant" ? "complet" : "assistant"; if (!p) ecrireVue(vue); etape = 1; majVue(); });
+  const { dialogue, formulaire } = modale(p ? "Provision" : "Nouvelle provision", [bVue, etapes, sec1, sec2, sec3, recapFinal, erreur, actions]);
+  function majVue() {
+    const asst = vue === "assistant";
+    sections.forEach((sec, i) => { sec.hidden = asst && etape !== i + 1; });
+    etapes.hidden = !asst; etapes.textContent = `Étape ${etape}/3 · ${titresEtapes[etape - 1]}`;
+    bPrec.hidden = !asst || etape === 1; bSuiv.hidden = !asst || etape === 3; btnSave.hidden = asst && etape !== 3;
+    recapFinal.hidden = asst && etape !== 3;
+    bVue.textContent = asst ? "Passer au formulaire complet" : "Passer à l'assistant";
+    erreur.textContent = "";
+  }
+  // Vérification par étape (les champs ne portent plus d'attribut « required » : les étapes masquées bloqueraient l'enregistrement)
+  function messageEtape(n) {
+    const c = courant();
+    if (n === 1) { if (!iNom.value.trim()) return "Indiquez un nom."; if (!c.total) return "Saisissez le total de l'avis."; }
+    if (n === 2) { if (!c.nb || c.nb < 1) return "Indiquez le nombre de mois de versement."; if (!iPremier.value) return "Indiquez la date du premier versement."; if (!iPrelev.value) return "Indiquez la date du prélèvement de l'avis."; }
+    return "";
+  }
+  function suivant() { const m = messageEtape(etape); if (m) { erreur.textContent = m; return; } etape = Math.min(3, etape + 1); majVue(); }
+  function allerA(n) {
+    for (let i = etape; i < n; i++) { const m = messageEtape(i); if (m) { erreur.textContent = m; return; } }
+    etape = Math.max(1, Math.min(3, n)); majVue();
+  }
+  majVue();
   formulaire.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (vue === "assistant" && etape < 3) { suivant(); return; }
+    for (const n of [1, 2]) { const m = messageEtape(n); if (m) { etape = n; majVue(); erreur.textContent = m; return; } }
     const c = courant();
     if (!c.total || !c.nb) { erreur.textContent = "Total ou nombre de mois invalide."; return; }
     if (iSource.value && iSource.value === iCompte.value) { erreur.textContent = "Choisissez deux comptes différents."; return; }
@@ -340,6 +437,7 @@ export function monter(conteneur) {
           h("div", { class: "actions" },
             p.renouvelable && s.preleve ? h("button", { type: "button", onclick: () => formRenouvellement(p) }, "Régler et renouveler") : null,
             h("button", { type: "button", class: "sec", onclick: () => formProvision(p) }, "Modifier"),
+            h("button", { type: "button", class: "sec", onclick: () => formProvision(null, copieDe(p)) }, "Dupliquer"),
             etat.planifiees.find((x) => x.id === p.echeanceId) ? h("button", { type: "button", class: "sec", onclick: () => formPlanifiee(etat.planifiees.find((x) => x.id === p.echeanceId)) }, "Ouvrir l'échéance") : null,
             (p.historique || []).length ? h("button", { type: "button", class: "sec", onclick: () => annulerRenouvellement(p) }, "Annuler le dernier renouvellement") : null)));
       }

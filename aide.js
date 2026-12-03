@@ -57,7 +57,10 @@ const GUIDES = {
     "Provision renouvelable : coche « Renouvelable » et fixe la durée du cycle (12 mois, ou 3, 6… ; le cycle n'a pas à suivre l'année civile). Après le prélèvement, « Régler et renouveler » prépare le cycle suivant.",
     "Au règlement, indique le montant réellement réglé : l'écran calcule l'excédent ou le manque. « Reporter » lisse l'écart sur les mensualités, « Solder sur le dernier versement » le met sur le dernier versement, « Solder » le clôture. Le prélèvement prévu peut être mis à jour au montant réglé.",
     "« Versement » : « Échéance propre » crée une échéance mensuelle ; « Dans la provision du compte commun (Duo) » suit la provision sans créer d'échéance, car le versement est déjà compris dans la provision du compte commun. Tu peux rattacher une ou plusieurs lignes Duo : leurs montants s'additionnent et, au renouvellement, le nouveau montant est réparti entre elles selon leur poids.",
-    "« Annuler le dernier renouvellement » ramène la provision au cycle précédent."] },
+    "« Annuler le dernier renouvellement » ramène la provision au cycle précédent.",
+    "Nouvelle provision : un assistant en 3 étapes (Quoi, Quand, Comment) avec un récapitulatif en clair avant l'enregistrement. « Passer au formulaire complet » affiche tout d'un coup, et ton choix est mémorisé.",
+    "« Partir de lignes du compte commun (Duo)… » ouvre directement le choix des lignes ; « Reprendre le total des lignes » et « Nommer la provision » préremplissent le reste. La liste se filtre et propose d'abord les lignes proches du nom, regroupées par préfixe.",
+    "« Dupliquer » sur une carte crée une nouvelle provision avec le même montant et les dates décalées d'un cycle."] },
   categories: { titre: "Catégories", but: "Organiser le classement de tes opérations.", points: [
     "Touche une catégorie pour la modifier : nom, icône, couleur, catégorie parente, aide-mémoire (mots qui aident à la retrouver) et classement « essentielle » ou « confort ».",
     "Touche + pour en créer une. Une sous-catégorie suit le classement de sa catégorie principale.",
