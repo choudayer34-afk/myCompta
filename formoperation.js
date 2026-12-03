@@ -274,6 +274,8 @@ export function formOperation({ compteId, op = null, modele = null }) {
         const majPaire = { nom: commun.nom, commentaire: commun.commentaire, date: commun.date, montant: -signe * m };
         // Pointage du virement : propose de pointer aussi l'opération liée (autre compte)
         if (statut === "pointe" && op.statut !== "pointe" && paire.statut === "encours" && confirm(`Cette opération est liée à un virement.\nPointer aussi l'opération liée (${descriptionPaire(paire)}) ?`)) { majPaire.statut = "pointe"; majPaire.datePointage = datePointage; }
+        // Dépointage du virement : propose de dépointer aussi l'opération liée
+        else if (statut === "encours" && op.statut === "pointe" && paire.statut === "pointe" && confirm(`Cette opération est liée à un virement.\nDépointer aussi l'opération liée (${descriptionPaire(paire)}) ?`)) { majPaire.statut = "encours"; majPaire.datePointage = null; }
         l.set("operations", paire.id, majPaire);
       }
     } else if (nouveauVirement) {

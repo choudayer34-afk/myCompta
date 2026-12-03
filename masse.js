@@ -3,6 +3,7 @@ import { modificationsMasse } from "./calc.js";
 import { NATURES, STATUTS } from "./constantes.js";
 import { aujourdhui } from "./format.js";
 import { h, modale, champ, selecteur } from "./ui.js";
+import { liesAProposer } from "./operationsliees.js";
 
 const CHAMPS = [["categorie", "Catégorie"], ["export", "Inclure dans l'export"], ["statut", "Statut"], ["nature", "Nature"], ["aclasser", "À classer (marqueur)"], ["compte", "Compte (déplacer)"]];
 
@@ -44,6 +45,15 @@ export function formMasse(operations, apres) {
     const valeur = controles[iChamp.value].value;
     const { ecritures, ignorees } = modificationsMasse(operations, iChamp.value, valeur, aujourdhui());
     if (!ecritures.length) { erreur.textContent = "Aucune opération à modifier avec ce choix."; return; }
+    // Statut : les opérations liées (virements) hors de la sélection sont proposées aussi
+    if (iChamp.value === "statut" && (valeur === "pointe" || valeur === "encours")) {
+      const pointer = valeur === "pointe";
+      const liees = liesAProposer(operations.filter((o) => ecritures.some((e) => e[1] === o.id)), pointer ? "pointer" : "depointer");
+      if (liees.length && confirm(`${liees.length} opération(s) liée(s) (virements sur d'autres comptes) ${pointer ? "sont encore en cours" : "sont pointées"}.\n${pointer ? "Les pointer aussi ?" : "Les dépointer aussi ?"}`)) {
+        const jour = aujourdhui();
+        ecritures.push(...liees.map((a) => ["operations", a.id, pointer ? { statut: "pointe", datePointage: a.datePointage || jour } : { statut: "encours", datePointage: null }]));
+      }
+    }
     ecrireEnParallele(ecritures).catch((err) => { console.error(err); alert("Échec de la modification : " + err.message); });
     dialogue.close();
     apres(ecritures.length, ignorees);

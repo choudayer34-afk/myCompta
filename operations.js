@@ -13,7 +13,7 @@ import { formCloture } from "./clotureui.js";
 import { PERIODES, bornesFiltre } from "./periode.js";
 import { boutonsVue, lireVue, lignesSolde, finDuMois } from "./vuesolde.js";
 import { balayer } from "./balayage.js";
-import { paireDe, paireAcceptee } from "./operationsliees.js";
+import { paireDe, paireAcceptee, paireDepointeeAcceptee } from "./operationsliees.js";
 
 export { NATURES, STATUTS, formOperation };
 const ICONES = { encours: "○", pointe: "●", annule: "✕" };
@@ -131,10 +131,13 @@ export function monter(conteneur, { id }) {
       // Virement : l'autre côté suit la même date
       if (o.virementId) for (const a of etat.operations) if (a.virementId === o.virementId && a.id !== o.id) l.set("operations", a.id, { date: aujourdhui() });
     }
-    // Virement : propose de pointer aussi l'opération liée (autre compte)
+    // Virement : propose de pointer (ou de dépointer) aussi l'opération liée (autre compte)
     if (!pointe) {
       const liee = paireAcceptee(o);
       if (liee) l.set("operations", liee.id, { statut: "pointe", datePointage: maj.datePointage, ...(liee.date > aujourdhui() ? { date: aujourdhui() } : {}) });
+    } else {
+      const liee = paireDepointeeAcceptee(o);
+      if (liee) l.set("operations", liee.id, { statut: "encours", datePointage: null });
     }
     l.set("operations", o.id, maj);
     l.envoyer();
