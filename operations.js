@@ -51,6 +51,8 @@ export function monter(conteneur, { id }) {
   const titre = h("strong", { class: "titre-vue" });
   const solde = h("div", { class: "solde-bloc" });   // solde pointé (grand) + en cours (italique, plus petit)
   const objectifVue = h("div", { class: "objectif-vue" });
+  const alerteSous0 = h("p", { class: "alerte-solde" });   // seulement si le passage sous 0 est à venir
+  alerteSous0.hidden = true;
   const detailSolde = h("div", { class: "solde-vue" });   // nombre d'opérations à pointer
   const enTete = h("div", { class: "entete-vue" },
     h("a", { href: "#/comptes", class: "retour" }, "‹ Comptes"), titre,
@@ -133,7 +135,7 @@ export function monter(conteneur, { id }) {
   const texteAnnuler = h("span", {});
   const bandeauAnnuler = h("div", { class: "bandeau-annuler cache", role: "status" }, texteAnnuler,
     h("button", { type: "button", onclick: () => annulerSuppression() }, "Annuler"));
-  conteneur.replaceChildren(enTete, h("div", { class: "resume" }, solde, detailSolde), boutonsVue(() => majListe()), objectifVue, rapide, actionsVue, info, barre, filtres, affichage, datesPerso, resumePeriode, liste, ajout, barreSel, bandeauAnnuler);
+  conteneur.replaceChildren(enTete, h("div", { class: "resume" }, solde, detailSolde), alerteSous0, boutonsVue(() => majListe()), objectifVue, rapide, actionsVue, info, barre, filtres, affichage, datesPerso, resumePeriode, liste, ajout, barreSel, bandeauAnnuler);
 
   function basculerMode() { mode = !mode; choisies.clear(); message = ""; majListe(); }
 
@@ -210,6 +212,10 @@ export function monter(conteneur, { id }) {
     titre.textContent = c.nom;
     const ops = masquees.size ? etat.operations.filter((o) => !masquees.has(o.id)) : etat.operations;
     let lignes = lignesAvecSolde(c, ops).reverse();
+    // Alerte datée : premier passage sous 0 à venir (rien pour un passage déjà passé)
+    const futur = [...lignes].reverse().find((o) => o.passeSous0 && o.date > aujourdhui());
+    alerteSous0.hidden = !futur;
+    if (futur) alerteSous0.textContent = `⚠ Le compte passera sous 0 le ${dateFr(futur.date)} (solde ${euros(futur.solde)} après « ${futur.nom} »).`;
     const enCours = lignes.length ? lignes[0].solde : c.soldeInitial || 0;
     const pointe = soldePointe(c, ops);
     const aDate = soldeADate(c, ops, aujourdhui());
@@ -294,6 +300,10 @@ export function monter(conteneur, { id }) {
     if (regroupe === "identique") {
       if (!ordre.length) { liste.replaceChildren(h("p", { class: "vide" }, "Aucun montant retrouvé deux fois dans cette sélection.")); return; }
       noeuds.push(h("p", { class: "note" }, "Montants retrouvés au moins deux fois (valeur absolue). « ↔ » : une dépense et une recette de même montant, remboursement possible."));
+    }
+    if (regroupe === "rembourse") {
+      if (!ordre.length) { liste.replaceChildren(h("p", { class: "vide" }, "Aucun remboursement rapproché d'une dépense dans cette sélection.")); return; }
+      noeuds.push(h("p", { class: "note" }, "Remboursements rattachés à une dépense (total ou partiel) d'après le montant, le nom et la catégorie, parmi les opérations affichées. C'est une proposition : vérifie-la."));
     }
     const aAfficher = [];
     for (const g of ordre) for (const o of g.ops) { if (aAfficher.length >= limite) break; aAfficher.push([o, g]); }

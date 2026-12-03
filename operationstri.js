@@ -1,6 +1,7 @@
 // Tri et regroupement des opérations d'un compte (aucun accès au DOM ni à Firebase).
+import { rapprocherRemboursements } from "./remboursements.js";
 // Regrouper : jour, mois, catégorie, tranche de montant, ou rien. Trier : date, montant (valeur absolue), catégorie, nom.
-export const OPTIONS_GROUPE = [["jour", "Regrouper : jour"], ["mois", "Regrouper : mois"], ["categorie", "Regrouper : catégorie"], ["montant", "Regrouper : tranche de montant"], ["identique", "Regrouper : montants identiques"], ["aucun", "Sans regroupement"]];
+export const OPTIONS_GROUPE = [["jour", "Regrouper : jour"], ["mois", "Regrouper : mois"], ["categorie", "Regrouper : catégorie"], ["montant", "Regrouper : tranche de montant"], ["identique", "Regrouper : montants identiques"], ["rembourse", "Regrouper : remboursements (partiels compris)"], ["aucun", "Sans regroupement"]];
 export const OPTIONS_TRI = [["date_desc", "Trier : date ↓"], ["date_asc", "Trier : date ↑"], ["montant_desc", "Trier : montant ↓ (valeur absolue)"], ["montant_asc", "Trier : montant ↑ (valeur absolue)"], ["categorie_az", "Trier : catégorie A-Z"], ["nom_az", "Trier : nom A-Z"]];
 export const GROUPE_DEFAUT = "jour", TRI_DEFAUT = "date_desc";
 
@@ -36,6 +37,18 @@ const statsDe = (ops, euros) => {
 // outils : { libCat, jourTitre, moisTitre, euros }. Les statistiques portent sur toutes les opérations du groupe.
 export function grouperOperations(lignes, regroupe, tri, { libCat, jourTitre, moisTitre, euros }) {
   if (regroupe === "aucun") return [{ cle: "tout", titre: null, stats: null, ops: lignes }];
+  if (regroupe === "rembourse") {
+    // Chaque groupe : une dépense et les remboursements rattachés (totaux ou partiels), avec le reste à charge
+    const g = rapprocherRemboursements(lignes).map((p) => ({ cle: p.depense.id, ops: [p.depense, ...p.remboursements], p }));
+    const dAbs = (x) => -x.p.depense.montant;
+    g.sort((a, b) => (tri === "montant_desc" ? dAbs(b) - dAbs(a) : tri === "montant_asc" ? dAbs(a) - dAbs(b) : (a.p.depense.date < b.p.depense.date ? 1 : a.p.depense.date > b.p.depense.date ? -1 : 0) * (tri === "date_asc" ? -1 : 1)));
+    for (const x of g) {
+      const { depense, total, reste, taux } = x.p;
+      x.titre = `↔ ${depense.nom || "Dépense"} · ${euros(-depense.montant)}`;
+      x.stats = reste <= 0 ? (reste < 0 ? `remboursé ${euros(total)}, plus que la dépense : à vérifier` : "remboursée en totalité") : `remboursé ${euros(total)} (${Math.round(taux * 100)} %) · reste à charge ${euros(reste)}`;
+    }
+    return g;
+  }
   if (regroupe === "identique") {
     // Montants retrouvés au moins deux fois (valeur absolue) ; « ↔ » quand il y a à la fois une dépense et une recette : remboursement possible
     const m = new Map();

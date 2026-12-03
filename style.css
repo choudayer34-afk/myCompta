@@ -655,3 +655,6 @@ button.lien { background:none; border:0; color:var(--accent); text-decoration:un
 
 /* v112 : date affichée sur les opérations hors regroupement par jour */
 .op-date { color:var(--discret); font-variant-numeric:tabular-nums; }
+
+/* v114 : alerte « passera sous 0 » en haut du compte */
+.alerte-solde { margin:6px 0; padding:8px 10px; border-radius:8px; border:1px solid var(--neg); color:var(--neg); font-weight:600; font-size:.9rem; }
