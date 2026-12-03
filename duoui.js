@@ -1,6 +1,7 @@
 // Écran « Duo » : gestion à deux (recettes, provision du compte commun, dépenses du mois, qui doit quoi).
 import { etat, pret, lot, nouvelId, serverTimestamp } from "./store.js";
-import { euros, aujourdhui, moisFr, versCentimes, versSaisie } from "./format.js";
+import { euros, aujourdhui, moisFr, versCentimes, versSaisie, sansAccent } from "./format.js";
+import { lireLignesCollees } from "./duocollage.js";
 import { h, modale, champ, selecteur } from "./ui.js";
 import { moisDecale } from "./budget.js";
 import { FREQUENCES, suivante } from "./planning.js";
@@ -118,11 +119,14 @@ function formLignes() {
   const panneau = h("div", {});
   if (!lignes.length) lignes.push({ nom: "", montant: 0, periode: "mensuel", mode: "prorata", credit: false });
   const modes = [["prorata", "Prorata"], ["5050", "50/50"], ["chr", "100 % " + P.nomChr], ["ale", "100 % " + P.nomAle]];
-  const corpsTable = h("tbody", {});
+  const liste = h("div", { class: "fiches-duo" });
+  let filtre = "";
   const lignesDom = [];   // références des champs, pour passer à la ligne suivante avec Entrée
+  // Une fiche par ligne : nom en pleine largeur, prix / périodicité / répartition en grille, actions dessous (le panneau de période s'ouvre dans la fiche)
   function dessiner() {
     lignesDom.length = 0;
-    corpsTable.replaceChildren(...lignes.map((x, i) => {
+    const q = sansAccent(filtre).trim();
+    liste.replaceChildren(...lignes.map((x, i) => {
       const cr = h("input", { type: "checkbox", checked: x.credit ? true : null, "aria-label": "Crédit" });
       cr.addEventListener("change", () => { x.credit = cr.checked; });
       const nom = h("input", { type: "text", value: x.nom || "", placeholder: "Nom", autocomplete: "off", "aria-label": "Nom" });
@@ -144,9 +148,20 @@ function formLignes() {
         });
       }
       const avecPeriode = x.depuis || x.jusqua || x.echeanceId || x._ech;
-      return h("tr", { class: x.provId ? "ligne-suivie" : "", title: x.provId ? "Suivie dans Provisions (Échéances)" : null }, h("td", { class: "centre" }, cr), h("td", {}, nom), h("td", {}, mt), h("td", {}, per), h("td", {}, mode),
-        h("td", { class: "actions-ligne" }, h("button", { type: "button", class: "sec" + (avecPeriode ? " actif-filtre" : ""), title: "Période et échéance", "aria-label": "Période et échéance", onclick: () => ouvrirPanneau(i) }, "📅"),
-          h("button", { type: "button", class: "sec", "aria-label": "Retirer cette ligne", onclick: () => { lignes.splice(i, 1); panneauIndex = -1; panneau.replaceChildren(); dessiner(); } }, "✕")));
+      const bPeriode = h("button", { type: "button", class: "sec" + (avecPeriode ? " actif-filtre" : ""), title: "Période et échéance", "aria-label": "Période et échéance", onclick: () => ouvrirPanneau(i) }, "📅 Période");
+      const bDup = h("button", { type: "button", class: "sec", "aria-label": "Dupliquer cette ligne", onclick: () => {
+        const { echeanceId, provId, cycle, _ech, ...reste } = x;   // la copie n'hérite ni de l'échéance ni du lien avec une provision
+        lignes.splice(i + 1, 0, { ...reste, nom: (x.nom || "") + " (copie)", echeanceId: null, provId: null, cycle: "" });
+        panneauIndex = -1; panneau.replaceChildren(); dessiner(); lignesDom[i + 1].nom.focus();
+      } }, "Dupliquer");
+      const bRetirer = h("button", { type: "button", class: "sec", "aria-label": "Retirer cette ligne", onclick: () => { lignes.splice(i, 1); panneauIndex = -1; panneau.replaceChildren(); dessiner(); } }, "✕ Retirer");
+      const masquee = q && !sansAccent(x.nom || "").includes(q);
+      return h("div", { class: "fiche-duo" + (x.provId ? " ligne-suivie" : ""), hidden: masquee ? true : null },
+        h("div", { class: "fiche-duo-nom" }, nom),
+        x.provId ? h("small", { class: "note" }, "🔗 Suivie dans Provisions") : null,
+        h("div", { class: "fiche-duo-grille" }, champ("Prix", mt), champ("Par", per), champ("Répartition", mode), h("label", { class: "case" }, cr, "Crédit")),
+        h("div", { class: "actions-ligne" }, bPeriode, bDup, bRetirer),
+        panneauIndex === i ? panneau : null);
     }));
   }
   // Panneau d'une ligne : période (mois de début et de fin) et échéance liée dans l'échéancier. Aucune écriture avant « Enregistrer ».
@@ -202,16 +217,40 @@ function formLignes() {
       champ("À partir de", iDepuis), champ("Jusqu'à", iJusqua), indice,
       h("label", { class: "case" }, coche, existante ? "Mettre à jour l'échéance liée dans l'échéancier" : "Créer l'échéance dans l'échéancier"), zoneEch,
       h("div", { class: "actions" }, h("button", { type: "button", class: "sec", onclick: () => { panneauIndex = -1; panneau.replaceChildren(); dessiner(); } }, "Fermer"))));
+    dessiner();
     panneau.scrollIntoView({ block: "nearest" });
   }
   dessiner();
-  const table = h("table", { class: "table-provision" },
-    h("thead", {}, h("tr", {}, h("th", {}, "Créd."), h("th", {}, "Nom"), h("th", {}, "Prix"), h("th", {}, "Par"), h("th", {}, "Répartition"), h("th", {}, ""))),
-    corpsTable);
+  const iFiltre = h("input", { type: "search", placeholder: "Filtrer les lignes", autocomplete: "off", class: "recherche" });
+  iFiltre.addEventListener("input", () => { filtre = iFiltre.value; dessiner(); });
+  // Collage de plusieurs lignes d'un coup : analyse, aperçu, puis ajout
+  const iColle = h("textarea", { rows: "6", placeholder: "maison-eau ; 30 ; /mois ; 50/50\nvoiture-assurance ; 1033,20 ; /an ; prorata", "aria-label": "Lignes à coller" });
+  const apercuColle = h("div", {});
+  let analyse = null;
+  const bAnalyser = h("button", { type: "button", onclick: () => {
+    analyse = lireLignesCollees(iColle.value, { nomChr: P.nomChr, nomAle: P.nomAle });
+    const lib = { mensuel: "/mois", annuel: "/an", avis: "avis" };
+    const rep5 = (m) => modes.find((x) => x[0] === m)[1];
+    apercuColle.replaceChildren(
+      h("p", { class: "note" }, `${analyse.lignes.length} ligne(s) reconnue(s)` + (analyse.rejets.length ? `, ${analyse.rejets.length} ignorée(s).` : ".")),
+      ...analyse.lignes.map((x) => h("p", { class: "ligne-collee" }, `${x.nom} · ${euros(x.montant)} ${lib[x.periode]} · ${rep5(x.mode)}${x.credit ? " · crédit" : ""}`)),
+      ...analyse.rejets.map((r) => h("p", { class: "erreur" }, `Ignorée : « ${r.ligne} » (${r.raison})`)));
+  } }, "Analyser");
+  const bAjouterColle = h("button", { type: "button", onclick: () => {
+    if (!analyse || !analyse.lignes.length) { apercuColle.replaceChildren(h("p", { class: "erreur" }, "Rien à ajouter : analyse d'abord les lignes collées.")); return; }
+    if (lignes.length === 1 && !(lignes[0].nom || "").trim() && !lignes[0].montant) lignes.length = 0;
+    lignes.push(...analyse.lignes);
+    analyse = null; iColle.value = ""; apercuColle.replaceChildren(); zoneColler.classList.add("cache");
+    dessiner();
+  } }, "Ajouter ces lignes");
+  const zoneColler = h("div", { class: "carte cache" },
+    h("p", { class: "note" }, "Colle une ligne par dépense : nom ; montant ; périodicité (/mois, /an, avis) ; répartition (prorata, 50/50, moi, partenaire…). Seuls le nom et le montant sont obligatoires. Les colonnes d'un tableur collées avec Tab fonctionnent aussi."),
+    iColle, h("div", { class: "actions" }, bAnalyser, bAjouterColle, h("button", { type: "button", class: "sec", onclick: () => zoneColler.classList.add("cache") }, "Fermer")), apercuColle);
+  const bColler = h("button", { type: "button", class: "sec", onclick: () => zoneColler.classList.toggle("cache") }, "Coller des lignes…");
   const corps = h("div", {},
-    h("p", { class: "note" }, "Dépenses prélevées sur le compte commun ou provisionnées. « /an » est lissé : prix ÷ 12. « avis » : total d'un avis réparti sur les mois de sa période (bouton 📅). « Crédit » alimente le taux d'endettement. Entrée passe à la ligne suivante."),
-    h("div", { class: "defile-x" }, table), panneau,
-    h("button", { type: "button", class: "sec", onclick: () => { lignes.push({ nom: "", montant: 0, periode: "mensuel", mode: "prorata", credit: false }); dessiner(); lignesDom[lignes.length - 1].nom.focus(); } }, "+ Ajouter une ligne"),
+    h("p", { class: "note" }, "Dépenses prélevées sur le compte commun ou provisionnées. « /an » est lissé : prix ÷ 12. « avis » : total d'un avis réparti sur les mois de sa période (bouton 📅). « Crédit » alimente le taux d'endettement. Entrée passe à la ligne suivante. « Dupliquer » copie une ligne ; « Coller des lignes… » en ajoute plusieurs d'un coup."),
+    iFiltre, liste,
+    h("button", { type: "button", class: "sec", onclick: () => { lignes.push({ nom: "", montant: 0, periode: "mensuel", mode: "prorata", credit: false }); dessiner(); lignesDom[lignes.length - 1].nom.focus(); } }, "+ Ajouter une ligne"), bColler, zoneColler,
     h("div", { class: "actions" }, h("button", { type: "submit" }, "Enregistrer"), h("button", { type: "button", class: "sec", onclick: () => dialogue.close() }, "Annuler")));
   const { dialogue, formulaire } = modale("Provision du compte commun", corps);
   dialogue.style.width = "calc(100vw - 8px)"; dialogue.style.padding = "10px";   // place maximale pour le tableau

@@ -62,6 +62,18 @@ export function monter(conteneur, { id }) {
   const sCat = selecteur([["", "Catégorie : toutes"], ["avec", "Avec catégorie"], ["sans", "Sans catégorie"], ["aclasser", "🤔 À classer"]], "", { "aria-label": "Filtre catégorie" });
   sExport.addEventListener("change", () => { fExport = sExport.value; limite = PAGE; majListe(); });
   sCat.addEventListener("change", () => { fCat = sCat.value; limite = PAGE; majListe(); });
+  // Catégories précises ajoutées à la liste du filtre ; une catégorie parente inclut ses sous-catégories
+  let signatureCats = "";
+  const majOptionsCat = () => {
+    const sig = etat.categories.map((k) => k.id + "|" + k.nom + "|" + (k.parentId || "")).join(",");
+    if (sig === signatureCats) return;
+    signatureCats = sig;
+    const parents = new Set(etat.categories.filter((k) => k.parentId).map((k) => k.parentId));
+    const precises = categoriesTriees(false, fCat.startsWith("cat:") ? fCat.slice(4) : null).map((k) => ["cat:" + k.id, "· " + k.libelle + (parents.has(k.id) ? " (et sous-catégories)" : "")]);
+    sCat.replaceChildren(...[["", "Catégorie : toutes"], ["avec", "Avec catégorie"], ["sans", "Sans catégorie"], ["aclasser", "🤔 À classer"], ...precises].map(([v, l]) => h("option", { value: v }, l)));
+    if (fCat.startsWith("cat:") && !etat.categories.some((k) => "cat:" + k.id === fCat)) fCat = "";
+    sCat.value = fCat;
+  };
   const sPeriode = selecteur(PERIODES, "", { "aria-label": "Filtre période" });
   const iDu = h("input", { type: "date", "aria-label": "Du" });
   const iAu = h("input", { type: "date", "aria-label": "Au" });
@@ -189,6 +201,7 @@ export function monter(conteneur, { id }) {
     bFiltre.classList.toggle("actif-filtre", nonPointees);
     bFiltre.textContent = nonPointees ? "À pointer ✓" : "À pointer";
     if (nonPointees) lignes = aPointer;
+    majOptionsCat();
     const cats = new Map(etat.categories.map((x) => [x.id, x]));
     const nomsCat = new Map(etat.categories.map((x) => [x.id, x.nom]));
     const q = sansAccent(recherche).trim();
@@ -199,6 +212,10 @@ export function monter(conteneur, { id }) {
     if (fCat === "avec") lignes = lignes.filter((o) => o.categorieId);
     else if (fCat === "sans") lignes = lignes.filter((o) => !o.categorieId && !estVirement(o));
     else if (fCat === "aclasser") lignes = lignes.filter((o) => o.aClasser && !o.categorieId);
+    else if (fCat.startsWith("cat:")) {
+      const cid = fCat.slice(4), enfants = new Set(etat.categories.filter((k) => k.parentId === cid).map((k) => k.id));
+      lignes = lignes.filter((o) => o.categorieId === cid || enfants.has(o.categorieId));
+    }
     if (q) lignes = lignes.filter((o) => correspond(o, q, nomsCat));
     // Même jour : regroupées par catégorie (parent › sous-catégorie), sans catégorie en dernier
     const libCat = (o) => { const k = cats.get(o.categorieId); if (!k) return ""; const p = k.parentId && cats.get(k.parentId); return p ? `${p.nom} › ${k.nom}` : k.nom; };
@@ -220,16 +237,19 @@ export function monter(conteneur, { id }) {
     nbSel.textContent = `${choisies.size} sélectionnée(s) / ${lignes.length} affichée(s)`;
     datesPerso.classList.toggle("cache", fPeriode !== "perso");
     sPeriode.classList.toggle("filtre-actif", !!bornes);
-    if (bornes) {
+    const catPrecise = fCat.startsWith("cat:") ? cats.get(fCat.slice(4)) : null;
+    if (bornes || catPrecise) {
       const entrees = lignes.filter((o) => o.statut !== "annule" && o.montant > 0).reduce((t, o) => t + o.montant, 0);
       const sorties = lignes.filter((o) => o.statut !== "annule" && o.montant < 0).reduce((t, o) => t - o.montant, 0);
-      resumePeriode.textContent = `${lignes.length} opération(s) · entrées ${euros(entrees)} · sorties ${euros(sorties)} · net ${euros(entrees - sorties)}`;
+      const parentCat = catPrecise && catPrecise.parentId && cats.get(catPrecise.parentId);
+      const nomCat = catPrecise ? `Catégorie « ${parentCat ? parentCat.nom + " › " : ""}${catPrecise.nom} » : ` : "";
+      resumePeriode.textContent = `${nomCat}${lignes.length} opération(s) · dépenses ${euros(sorties)} · recettes ${euros(entrees)} · net ${euros(entrees - sorties)}`;
     }
-    resumePeriode.classList.toggle("cache", !bornes);
+    resumePeriode.classList.toggle("cache", !(bornes || catPrecise));
     sExport.classList.toggle("filtre-actif", !!fExport); sCat.classList.toggle("filtre-actif", !!fCat);
     info.textContent = message;
     bTout.classList.toggle("cache", !(nonPointees && lignes.some((x) => x.statut === "encours")));
-    if (!lignes.length) { liste.replaceChildren(h("p", { class: "vide" }, q ? "Aucun résultat." : nonPointees ? "Aucune opération à pointer." : "Aucune opération. Touchez + pour en ajouter.")); return; }
+    if (!lignes.length) { liste.replaceChildren(h("p", { class: "vide" }, q ? "Aucun résultat." : fCat.startsWith("cat:") ? "Aucune opération dans cette catégorie." : nonPointees ? "Aucune opération à pointer." : "Aucune opération. Touchez + pour en ajouter.")); return; }
 
     const noeuds = [];
     const jourTitre = (iso) => {

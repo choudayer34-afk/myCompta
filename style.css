@@ -626,3 +626,12 @@ header > div { display:flex; flex-wrap:wrap; justify-content:flex-end; align-ite
 .recap-prov { margin:10px 0; padding:8px 10px; border-radius:8px; background:var(--carte); border:1px solid var(--bord); }
 .groupe-duo { margin:10px 0 4px; font-size:.8rem; color:var(--discret); text-transform:uppercase; letter-spacing:.04em; }
 button.lien { background:none; border:0; color:var(--accent); text-decoration:underline; padding:2px 0; margin-bottom:6px; cursor:pointer; font-size:.85rem; }
+
+/* v105 : tableau Duo en fiches, collage de lignes */
+.fiches-duo { margin:8px 0; }
+.fiche-duo { border:1px solid var(--bord); border-radius:10px; padding:10px; margin-bottom:10px; background:var(--carte); }
+.fiche-duo.ligne-suivie { border-left:4px solid var(--accent); }
+.fiche-duo-nom input { width:100%; font-weight:600; }
+.fiche-duo-grille { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; align-items:end; }
+.fiche-duo .actions-ligne { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+.ligne-collee { margin:2px 0; font-size:.9rem; }
