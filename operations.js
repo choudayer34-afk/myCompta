@@ -297,6 +297,8 @@ export function monter(conteneur, { id }) {
     }
     const aAfficher = [];
     for (const g of ordre) for (const o of g.ops) { if (aAfficher.length >= limite) break; aAfficher.push([o, g]); }
+    // Hors regroupement par jour, la date n'apparaît plus dans un titre : elle est affichée sur chaque opération
+    const afficherDate = regroupe !== "jour";
     let groupeCourant = null, carteJour = null;
     for (const [o, g] of aAfficher) {
       if (g !== groupeCourant) {
@@ -329,7 +331,9 @@ export function monter(conteneur, { id }) {
           formOperation({ compteId: id, op: etat.operations.find((x) => x.id === o.id) });
         } },
           h("span", { class: "op-texte" }, h("span", { class: "op-nom" }, o.nom),
-            h("small", { class: "op-cat" }, o.aExporter && o.statut !== "annule" ? h("span", { class: "op-export", title: "À exporter" }, "📤") : null, libCat),
+            h("small", { class: "op-cat" },
+              afficherDate ? h("span", { class: "op-date" }, `${dateFr(o.date)}${o.date > aujourdhui() ? " (à venir)" : ""} · `) : null,
+              o.aExporter && o.statut !== "annule" ? h("span", { class: "op-export", title: "À exporter" }, "📤") : null, libCat),
             o.passeSous0 ? h("small", { class: "op-alerte" }, `⚠ Le compte passe sous 0 (solde ${euros(o.solde)})`) : null),
           h("span", { class: "op-droite" },
             h("span", { class: "montant op-montant " + (o.montant < 0 ? "neg" : "pos") }, euros(o.montant)),

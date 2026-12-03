@@ -652,3 +652,6 @@ button.lien { background:none; border:0; color:var(--accent); text-decoration:un
 
 /* v110 : regroupement et tri des opérations d'un compte */
 .groupe-stats { margin-left:8px; font-weight:400; color:var(--discret); font-size:.8rem; text-transform:none; letter-spacing:0; }
+
+/* v112 : date affichée sur les opérations hors regroupement par jour */
+.op-date { color:var(--discret); font-variant-numeric:tabular-nums; }
