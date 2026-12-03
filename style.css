@@ -649,3 +649,6 @@ button.lien { background:none; border:0; color:var(--accent); text-decoration:un
 /* v108 : brouillon retrouvé */
 .banniere-brouillon { margin:0 0 10px; padding:8px 10px; border-radius:8px; border:1px dashed var(--accent); background:var(--carte); font-size:.9rem; }
 .banniere-brouillon button { margin-left:6px; }
+
+/* v110 : regroupement et tri des opérations d'un compte */
+.groupe-stats { margin-left:8px; font-weight:400; color:var(--discret); font-size:.8rem; text-transform:none; letter-spacing:0; }

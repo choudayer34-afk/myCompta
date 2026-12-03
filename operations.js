@@ -14,6 +14,7 @@ import { PERIODES, bornesFiltre } from "./periode.js";
 import { boutonsVue, lireVue, lignesSolde, finDuMois } from "./vuesolde.js";
 import { balayer } from "./balayage.js";
 import { paireDe, paireAcceptee, paireDepointeeAcceptee } from "./operationsliees.js";
+import { OPTIONS_GROUPE, OPTIONS_TRI, GROUPE_DEFAUT, TRI_DEFAUT, trierOperations, grouperOperations } from "./operationstri.js";
 
 export { NATURES, STATUTS, formOperation };
 const ICONES = { encours: "○", pointe: "●", annule: "✕" };
@@ -31,6 +32,12 @@ export function monter(conteneur, { id }) {
   let recherche = "";
   let limite = PAGE;
   let fPeriode = "", fDu = "", fAu = "";   // filtre de période (préréglage ou dates choisies)
+  let regroupe = GROUPE_DEFAUT, tri = TRI_DEFAUT;   // affichage : regroupement et tri des opérations (mémorisés sur l'appareil)
+  try {
+    const sauve = JSON.parse(localStorage.getItem("compta.compte.affichage") || "null");
+    if (sauve && OPTIONS_GROUPE.some((o) => o[0] === sauve.regroupe)) regroupe = sauve.regroupe;
+    if (sauve && OPTIONS_TRI.some((o) => o[0] === sauve.tri)) tri = sauve.tri;
+  } catch (e) { /* sans effet */ }
   let fExport = "", fCat = "";   // filtres : export (« oui » / « non »), catégorie (« avec » / « sans » / « aclasser »)
   let nonPointees = false;   // filtre « à pointer » (statut en cours)
   let affichees = [];        // opérations actuellement listées (après filtres)
@@ -88,6 +95,12 @@ export function monter(conteneur, { id }) {
   iDu.addEventListener("change", () => { fDu = iDu.value; limite = PAGE; majListe(); });
   iAu.addEventListener("change", () => { fAu = iAu.value; limite = PAGE; majListe(); });
   const filtres = h("div", { class: "barre filtres" }, sPeriode, sExport, sCat);
+  const sGroupe = selecteur(OPTIONS_GROUPE, regroupe, { "aria-label": "Regroupement" });
+  const sTri = selecteur(OPTIONS_TRI, tri, { "aria-label": "Tri" });
+  const memoriserAffichage = () => { try { localStorage.setItem("compta.compte.affichage", JSON.stringify({ regroupe, tri })); } catch (e) { /* sans effet */ } };
+  sGroupe.addEventListener("change", () => { regroupe = sGroupe.value; limite = PAGE; memoriserAffichage(); majListe(); });
+  sTri.addEventListener("change", () => { tri = sTri.value; limite = PAGE; memoriserAffichage(); majListe(); });
+  const affichage = h("div", { class: "barre filtres" }, sGroupe, sTri);
   const barre = h("div", { class: "barre barre-recherche" }, iRecherche, bFiltre, bTout);
   const liste = h("div", { class: "liste" });
   const bSelect = h("button", { type: "button", class: "sec", onclick: () => basculerMode() }, "Sélectionner");
@@ -115,7 +128,7 @@ export function monter(conteneur, { id }) {
   const texteAnnuler = h("span", {});
   const bandeauAnnuler = h("div", { class: "bandeau-annuler cache", role: "status" }, texteAnnuler,
     h("button", { type: "button", onclick: () => annulerSuppression() }, "Annuler"));
-  conteneur.replaceChildren(enTete, h("div", { class: "resume" }, solde, detailSolde), boutonsVue(() => majListe()), objectifVue, rapide, actionsVue, info, barre, filtres, datesPerso, resumePeriode, liste, ajout, barreSel, bandeauAnnuler);
+  conteneur.replaceChildren(enTete, h("div", { class: "resume" }, solde, detailSolde), boutonsVue(() => majListe()), objectifVue, rapide, actionsVue, info, barre, filtres, affichage, datesPerso, resumePeriode, liste, ajout, barreSel, bandeauAnnuler);
 
   function basculerMode() { mode = !mode; choisies.clear(); message = ""; majListe(); }
 
@@ -230,15 +243,9 @@ export function monter(conteneur, { id }) {
       lignes = lignes.filter((o) => o.categorieId === cid || enfants.has(o.categorieId));
     }
     if (q) lignes = lignes.filter((o) => correspond(o, q, nomsCat));
-    // Même jour : regroupées par catégorie (parent › sous-catégorie), sans catégorie en dernier
+    // Libellé de catégorie « parent › sous-catégorie » (vide si aucune), utilisé pour le tri et le regroupement
     const libCat = (o) => { const k = cats.get(o.categorieId); if (!k) return ""; const p = k.parentId && cats.get(k.parentId); return p ? `${p.nom} › ${k.nom}` : k.nom; };
-    const cle = new Map(lignes.map((o) => [o.id, libCat(o)]));
-    lignes = lignes.map((o, i) => [o, i]).sort((a, b) => {
-      if (a[0].date !== b[0].date) return a[0].date < b[0].date ? 1 : -1;
-      const ca = cle.get(a[0].id), cb = cle.get(b[0].id);
-      if (ca !== cb) return !ca ? 1 : !cb ? -1 : ca.localeCompare(cb, "fr");
-      return a[1] - b[1];
-    }).map((x) => x[0]);
+    lignes = trierOperations(lignes, tri, libCat);
     affichees = lignes;
     // Ne garder que les opérations encore existantes dans la sélection
     const existantes = new Set(etat.operations.map((o) => o.id));
@@ -260,6 +267,7 @@ export function monter(conteneur, { id }) {
     }
     resumePeriode.classList.toggle("cache", !(bornes || catPrecise));
     sExport.classList.toggle("filtre-actif", !!fExport); sCat.classList.toggle("filtre-actif", !!fCat);
+    sGroupe.classList.toggle("filtre-actif", regroupe !== GROUPE_DEFAUT); sTri.classList.toggle("filtre-actif", tri !== TRI_DEFAUT);
     info.textContent = message;
     bTout.classList.toggle("cache", !(nonPointees && lignes.some((x) => x.statut === "encours")));
     if (!lignes.length) { liste.replaceChildren(h("p", { class: "vide" }, q ? "Aucun résultat." : fCat.startsWith("cat:") ? "Aucune opération dans cette catégorie." : nonPointees ? "Aucune opération à pointer." : "Aucune opération. Touchez + pour en ajouter.")); return; }
@@ -275,11 +283,15 @@ export function monter(conteneur, { id }) {
     };
     const parId = new Map(etat.categories.map((x) => [x.id, x]));
     const iconeDe = (cat) => (cat && (cat.icone || (cat.parentId && parId.get(cat.parentId) && parId.get(cat.parentId).icone))) || "";
-    let jour = null, carteJour = null;
-    for (const o of lignes.slice(0, limite)) {
-      if (o.date !== jour) {
-        jour = o.date;
-        noeuds.push(h("h3", { class: "groupe" }, jourTitre(jour)));
+    const moisTitre = (ym) => { const t = new Date(ym + "-01T12:00:00").toLocaleDateString("fr-FR", { month: "long", year: "numeric" }); return t.charAt(0).toUpperCase() + t.slice(1); };
+    const ordre = grouperOperations(lignes, regroupe, tri, { libCat, jourTitre, moisTitre, euros });
+    const aAfficher = [];
+    for (const g of ordre) for (const o of g.ops) { if (aAfficher.length >= limite) break; aAfficher.push([o, g]); }
+    let groupeCourant = null, carteJour = null;
+    for (const [o, g] of aAfficher) {
+      if (g !== groupeCourant) {
+        groupeCourant = g;
+        if (g.titre) noeuds.push(h("h3", { class: "groupe" }, g.titre, g.stats ? h("small", { class: "groupe-stats" }, g.stats) : null));
         carteJour = h("div", { class: "carte-jour" });
         noeuds.push(carteJour);
       }

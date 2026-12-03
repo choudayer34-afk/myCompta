@@ -1,4 +1,4 @@
-const VERSION = "v109";
+const VERSION = "v110";
 const CACHE = "compta-" + VERSION;
 const COQUILLE = [
   "./",
@@ -28,6 +28,7 @@ const COQUILLE = [
   "./duocollage.js",
   "./provisionsaide.js",
   "./operationsliees.js",
+  "./operationstri.js",
   "./brouillon.js",
   "./vuesolde.js",
   "./repli.js",
