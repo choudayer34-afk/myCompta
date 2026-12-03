@@ -5,12 +5,16 @@ import { h, modale, champ, selecteur } from "./ui.js";
 import { situationProvision, syntheseProvisions, datesVersements, mensualiteProvision, provisionneAu, renouveler, ajouterMois, planVersements, phraseProvision, fermerLignesDuo, lignesDuoCycle, annulerLignesDuo, modelesDuo } from "./provisions.js";
 import { PARAMS_DEFAUT, bilanDuo, ligneActive, mensualise } from "./duo.js";
 import { aideChamp } from "./infochamp.js";
+import { MODELES_DEFAUT, analyserPhraseProvision, plat } from "./provisionsaide.js";
 import { VERSION } from "./version.js";
 import { suivante } from "./planning.js";
 import { blocCorrections, caseSuppression, appliquerAuxOps, recaler, supprimerOps, opsNonPointees } from "./corrections.js";
 import { formPlanifiee } from "./echeancier.js";
 
 const liste = () => ((etat.reglages.find((r) => r.id === "provisions") || {}).liste || []);
+// Modèles personnels de provision (même document que la liste, clé distincte : l'écriture de l'une ne touche pas l'autre)
+const modelesPerso = () => ((etat.reglages.find((r) => r.id === "provisions") || {}).modeles || []);
+const sauverModeles = (modeles) => { const l = lot(); l.set("reglages", "provisions", { modeles }); l.envoyer(); };
 const nomCompte = (id) => { const c = etat.comptes.find((x) => x.id === id); return c ? c.nom : "compte inconnu"; };
 const lignesDuo = () => (((etat.reglages.find((r) => r.id === "duo")) || {}).lignes || []).map((x) => ({ ...x }));
 const ecrireListe = (nouvelle, l = lot()) => { l.set("reglages", "provisions", { liste: nouvelle }); return l; };
@@ -173,6 +177,116 @@ export function formProvision(p = null, base = null) {
       ecrireListe(liste().filter((x) => x.id !== p.id), l).envoyer();
       dialogue.close();
     } }, "Supprimer"));
+  // ── Aides à la saisie : modèles (prédéfinis et personnels) et phrase dictée ou écrite ──
+  let modelesLocaux = modelesPerso();
+  const zoneModeles = h("div", { class: "chips-modeles" });
+  const infoModele = h("p", { class: "note" });
+  const appliquerModele = (m) => {
+    if (!iNom.value.trim()) iNom.value = m.nom;
+    if (m.total) iTotal.value = versSaisie(m.total);
+    iNb.value = String(m.nb || 12);
+    iCycle.value = String(m.cycle || m.nb || 12);
+    iRenouv.checked = !!m.renouvelable;
+    if (m.renouvelable) avancees.open = true;
+    if (m.mode) { iMode.value = m.mode; majMode(); }
+    let cat = m.categorieId;
+    if (!cat && m.mot) { const k = etat.categories.find((c) => plat(c.nom).includes(m.mot)); cat = k && k.id; }
+    if (cat && !iCat.value) iCat.value = cat;
+    if (m.compteId && comptes.some((c) => c.id === m.compteId)) iCompte.value = m.compteId;
+    if (m.sourceId !== undefined && (!m.sourceId || comptes.some((c) => c.id === m.sourceId))) iSource.value = m.sourceId || "";
+    aff(); majRecap(); majIndiceLignes();
+    infoModele.textContent = `Modèle « ${m.nom} » appliqué : ${m.nb || 12} mois${m.renouvelable ? ", renouvelable" : ""}. Complète le montant et les dates.`;
+  };
+  const rendreModeles = () => {
+    zoneModeles.replaceChildren(
+      ...MODELES_DEFAUT.map((m) => h("button", { type: "button", class: "sec chip", onclick: () => appliquerModele(m) }, m.nom)),
+      ...modelesLocaux.map((m) => h("span", { class: "chip-perso" },
+        h("button", { type: "button", class: "sec chip", onclick: () => appliquerModele(m) }, "⭐ " + m.nom),
+        h("button", { type: "button", class: "sec chip chip-x", "aria-label": "Supprimer le modèle " + m.nom, onclick: () => {
+          if (!confirm(`Supprimer le modèle « ${m.nom} » ?`)) return;
+          modelesLocaux = modelesLocaux.filter((x) => x.id !== m.id); sauverModeles(modelesLocaux); rendreModeles();
+        } }, "✕"))));
+  };
+  rendreModeles();
+  const iNomModele = h("input", { type: "text", placeholder: "Nom du modèle (ex. Assurance voiture)", autocomplete: "off" });
+  const infoSauve = h("p", { class: "note" });
+  const bSauveModele = h("button", { type: "button", class: "sec", onclick: () => {
+    const nomM = iNomModele.value.trim();
+    if (!nomM) { infoSauve.textContent = "Donne un nom au modèle."; return; }
+    const c = courant();
+    const nouveau = { id: "m" + Date.now(), nom: nomM, total: c.total || 0, nb: c.nb || 12, cycle: Math.floor(Number(iCycle.value)) || c.nb || 12, renouvelable: iRenouv.checked,
+      mode: iMode.value, categorieId: iCat.value || null, compteId: iCompte.value || null, sourceId: iSource.value || "" };
+    modelesLocaux = [...modelesLocaux.filter((x) => x.nom !== nomM), nouveau];
+    sauverModeles(modelesLocaux); rendreModeles();
+    iNomModele.value = ""; infoSauve.textContent = `Modèle « ${nomM} » enregistré.`;
+  } }, "Enregistrer comme modèle");
+  const zoneSauveModele = h("details", { class: "plus" }, h("summary", {}, "Enregistrer ces réglages comme modèle"), iNomModele, bSauveModele, infoSauve);
+
+  const SR = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
+  const iPhrase = h("textarea", { rows: "3", class: "dictee", placeholder: "Ex. Assurance voiture 1033,20 € par an, prélevée le 15 décembre", autocomplete: "off", "aria-label": "Phrase de provision" });
+  const apercuPhrase = h("div", { class: "apercu-voix" });
+  const erreurPhrase = h("p", { class: "erreur" });
+  const infoPhrase = h("p", { class: "note" });
+  const comprendre = () => analyserPhraseProvision(iPhrase.value, aujourdhui(), { categories: etat.categories });
+  const bRemplir = h("button", { type: "button" }, "Remplir le formulaire");
+  bRemplir.disabled = true;
+  const majApercuPhrase = () => {
+    if (!iPhrase.value.trim()) { apercuPhrase.replaceChildren(); bRemplir.disabled = true; return; }
+    const r = comprendre();
+    const ligne = (lib, val, ok) => h("div", { class: "ligne-voix" + (ok ? "" : " manque") }, h("span", { class: "lib" }, lib), h("span", { class: "val" }, val || "à compléter"));
+    apercuPhrase.replaceChildren(ligne("Nom", r.nom, !!r.nom), ligne("Total", r.total ? euros(r.total) : "", !!r.total),
+      ligne("Durée", r.nb ? `${r.nb} mois${r.renouvelable ? " · renouvelable" : ""}` : "", !!r.nb),
+      ligne("Premier versement", r.prelevement ? dateFr(r.premier) : "", !!r.prelevement), ligne("Prélèvement", r.prelevement ? dateFr(r.prelevement) : "", !!r.prelevement),
+      r.mode ? ligne("Versement", "Provision du compte commun", true) : null,
+      ...r.avertissements.map((a) => h("p", { class: "note" }, "⚠ " + a)));
+    bRemplir.disabled = false;
+  };
+  iPhrase.addEventListener("input", majApercuPhrase);
+  let rec = null, ecoute = false;
+  const bMicro = h("button", { type: "button", class: "sec" }, "🎤 Dicter");
+  bMicro.addEventListener("click", () => {
+    erreurPhrase.textContent = "";
+    if (ecoute) { rec && rec.stop(); return; }
+    try {
+      rec = new SR();
+      rec.lang = "fr-FR"; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+      rec.onresult = (ev) => { iPhrase.value = [...ev.results].map((x) => x[0].transcript).join(" ").trim(); majApercuPhrase(); };
+      rec.onerror = (ev) => {
+        erreurPhrase.textContent = ev.error === "not-allowed" || ev.error === "service-not-allowed"
+          ? "Micro ou reconnaissance vocale non autorisés ici. Touche le micro du clavier pour dicter, ou autorise le micro dans les réglages."
+          : ev.error === "no-speech" ? "Aucune voix détectée, réessaie." : "Reconnaissance vocale indisponible : " + ev.error;
+      };
+      rec.onend = () => { ecoute = false; bMicro.textContent = "🎤 Dicter"; bMicro.classList.remove("actif-filtre"); };
+      rec.start();
+      ecoute = true; bMicro.textContent = "⏹ Arrêter"; bMicro.classList.add("actif-filtre");
+    } catch (e) { erreurPhrase.textContent = "Reconnaissance vocale indisponible : utilise le micro du clavier."; ecoute = false; }
+  });
+  if (!SR) bMicro.hidden = true;
+  bRemplir.addEventListener("click", () => {
+    const r = comprendre();
+    try { if (rec && ecoute) rec.abort(); } catch (e) { /* sans effet */ }
+    if (r.nom) iNom.value = r.nom;
+    if (r.total) iTotal.value = versSaisie(r.total);
+    if (r.nb) iNb.value = String(r.nb);
+    iCycle.value = String(r.cycle || r.nb || 12);
+    iRenouv.checked = r.renouvelable; if (r.renouvelable) avancees.open = true;
+    iPremier.value = r.premier;
+    if (r.prelevement) iPrelev.value = r.prelevement;
+    if (r.mode) { iMode.value = r.mode; majMode(); }
+    if (r.categorieId) iCat.value = r.categorieId;
+    aff(); majRecap(); majIndiceLignes();
+    infoPhrase.textContent = "Formulaire rempli d'après ta phrase : vérifie le récapitulatif.";
+    if (vue === "assistant") {   // va directement au récapitulatif, ou à la première étape incomplète
+      etape = 3;
+      for (const n of [1, 2]) { const m = messageEtape(n); if (m) { etape = n; majVue(); erreur.textContent = m; return; } }
+      majVue();
+    }
+  });
+  const blocAides = h("div", {},
+    h("p", { class: "note" }, "Pars d'un modèle :"), zoneModeles, infoModele,
+    h("details", { class: "plus" }, h("summary", {}, "🎤 Dire ou écrire une phrase"),
+      h("p", { class: "note" }, "Dis ou écris par exemple : « assurance voiture 1033,20 € par an, prélevée le 15 décembre ». Le formulaire se remplit, tu vérifies."),
+      iPhrase, h("div", { class: "actions" }, bMicro, bRemplir), apercuPhrase, erreurPhrase, infoPhrase));
   const lireVue = () => { try { return localStorage.getItem("compta.provision.vue") === "complet" ? "complet" : "assistant"; } catch (e) { return "assistant"; } };
   const ecrireVue = (v) => { try { localStorage.setItem("compta.provision.vue", v); } catch (e) { /* sans effet */ } };
   let vue = p ? "complet" : lireVue();   // la modification d'une provision existante ouvre le formulaire complet
@@ -186,12 +300,12 @@ export function formProvision(p = null, base = null) {
     h("label", { class: "case" }, iRenouv, "Renouvelable : le cycle repart après chaque prélèvement"),
     champ("Durée du cycle (mois) : décalage des dates au renouvellement", iCycle), aideRenouv);
   avancees.open = !!dv.renouvelable;
-  const sec1 = h("div", {}, champ("Nom", iNom), champ("Total de l'avis (€)", iTotal), champ("Catégorie du prélèvement (facultatif)", iCat), p ? null : bDepuisDuo);
+  const sec1 = h("div", {}, p ? null : blocAides, champ("Nom", iNom), champ("Total de l'avis (€)", iTotal), champ("Catégorie du prélèvement (facultatif)", iCat), p ? null : bDepuisDuo);
   const sec2 = h("div", {}, champ("Nombre de mois de versement", iNb), champ("Premier versement", iPremier), indice,
     champ("Date du prélèvement de l'avis", iPrelev), bPropose, avancees);
   const sec3 = h("div", {}, champ("Versement", iMode), aideMode, zoneDuo, champ("Compte qui reçoit la provision", iCompte), cSource,
     h("label", { class: "case" }, iCreer, p ? "Mettre à jour l'échéance mensuelle et le prélèvement" : "Créer l'échéance mensuelle et le prélèvement dans mes comptes"),
-    h("p", { class: "note" }, "Les opérations créées ne sont pas marquées « à exporter »."), corr.noeud, supp.noeud, casePrelev);
+    h("p", { class: "note" }, "Les opérations créées ne sont pas marquées « à exporter »."), zoneSauveModele, corr.noeud, supp.noeud, casePrelev);
   const sections = [sec1, sec2, sec3];
   const bVue = h("button", { type: "button", class: "lien" }, "");
   bVue.addEventListener("click", () => { vue = vue === "assistant" ? "complet" : "assistant"; if (!p) ecrireVue(vue); etape = 1; majVue(); });

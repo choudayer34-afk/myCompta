@@ -63,7 +63,9 @@ const GUIDES = {
     "« Partir de lignes du compte commun (Duo)… » ouvre directement le choix des lignes ; « Reprendre le total des lignes » et « Nommer la provision » préremplissent le reste. La liste se filtre et propose d'abord les lignes proches du nom, regroupées par préfixe.",
     "« Dupliquer » sur une carte crée une nouvelle provision avec le même montant et les dates décalées d'un cycle.",
     "Nouvelle échéance : un assistant en 3 étapes (Quoi, Quand, Options) avec un récapitulatif en clair avant l'enregistrement ; « Passer au formulaire complet » affiche tout d'un coup et le choix est mémorisé. La modification d'une échéance existante ouvre le formulaire complet.",
-    "Contrôles en direct : si la date de fin précède la prochaine échéance, ou si un virement part et arrive sur le même compte, un message propose la correction en un geste."] },
+    "Contrôles en direct : si la date de fin précède la prochaine échéance, ou si un virement part et arrive sur le même compte, un message propose la correction en un geste.",
+    "Nouvelle provision : des modèles (assurance, taxe, abonnement, semestriel, trimestriel) préremplissent la durée et le renouvellement ; « Enregistrer ces réglages comme modèle » (étape 3) crée tes propres modèles, repérés par une étoile.",
+    "« Dire ou écrire une phrase » : dis par exemple « assurance voiture 1033,20 € par an, prélevée le 15 décembre ». Le nom, le total, la durée, le renouvellement, la date de prélèvement et la catégorie sont reconnus ; « compte commun » rattache la provision à Duo. Un aperçu s'affiche avant de remplir le formulaire."] },
   categories: { titre: "Catégories", but: "Organiser le classement de tes opérations.", points: [
     "Touche une catégorie pour la modifier : nom, icône, couleur, catégorie parente, aide-mémoire (mots qui aident à la retrouver) et classement « essentielle » ou « confort ».",
     "Touche + pour en créer une. Une sous-catégorie suit le classement de sa catégorie principale.",
