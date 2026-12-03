@@ -26,16 +26,16 @@ export function formPlanifiee(p = null) {
   const optComptes = comptes.map((c) => [c.id, c.nom]);
 
   const iType = selecteur([["operation", "Opération"], ["virement", "Virement entre comptes"]], virement ? "virement" : "operation");
-  const iNom = h("input", { type: "text", required: true, value: p?.nom || "", autocomplete: "off" });
+  const iNom = h("input", { type: "text", value: p?.nom || "", autocomplete: "off" });
   const iCom = h("input", { type: "text", value: p?.commentaire || "" });
   const iSens = selecteur([["-1", "Dépense"], ["1", "Recette"]], p && !virement && p.montant > 0 ? "1" : "-1");
-  const iMontant = h("input", { type: "text", inputmode: "decimal", required: true, placeholder: "0,00", value: p ? versSaisie(p.montant) : "" });
+  const iMontant = h("input", { type: "text", inputmode: "decimal", placeholder: "0,00", value: p ? versSaisie(p.montant) : "" });
   const iCompte = selecteur(optComptes, p?.compteId || (comptes[0] || {}).id);
   const iDest = selecteur(optComptes, p?.virementCompteId || (comptes.find((c) => c.id !== (p?.compteId || comptes[0]?.id)) || {}).id);
   const iNature = selecteur(NATURES, p?.nature || "autre");
   const iCat = selecteur([["", "— aucune —"], ...categoriesTriees(false, p?.categorieId).map((c) => [c.id, c.libelle])], p?.categorieId || "");
   const iFreq = selecteur(FREQUENCES, p?.frequence || "mensuel");
-  const iProchaine = h("input", { type: "date", required: true, value: p?.prochaine || aujourdhui() });
+  const iProchaine = h("input", { type: "date", value: p?.prochaine || aujourdhui() });
   const iFin = h("input", { type: "date", value: p?.dateFin || "" });
   const iNombre = h("input", { type: "number", min: "1", max: "600", inputmode: "numeric", placeholder: "Ex. 10" });
   const indiceFin = h("small", { class: "indice-fin" });
@@ -72,7 +72,6 @@ export function formPlanifiee(p = null) {
     const zone = [cTarif, cJour, cDecal, cFraisM, cFraisU, tableSeances];
     zone.forEach((e) => e.classList.toggle("cache", !iSeancesOn.checked));
     cMontant.classList.toggle("cache", iSeancesOn.checked);
-    iMontant.required = !iSeancesOn.checked;
     if (!iSeancesOn.checked || !iProchaine.value) { tableSeances.replaceChildren(); return; }
     const f = fiche();
     const lignes = [];
@@ -125,8 +124,11 @@ export function formPlanifiee(p = null) {
   const provision = p ? vueProvisions.provisionDeEcheance(p.id) : null;
   const lienProvision = provision ? h("p", { class: "note" }, `Cette échéance vient de la provision « ${provision.nom} ». `,
     h("button", { type: "button", class: "sec", onclick: () => { dialogue.close(); vueProvisions.formProvision(provision); } }, "Ouvrir la provision")) : null;
+  const btnSave = h("button", { type: "submit" }, "Enregistrer");
+  const bPrec = h("button", { type: "button", class: "sec", onclick: () => allerA(etape - 1) }, "‹ Précédent");
+  const bSuiv = h("button", { type: "button", onclick: () => suivant() }, "Suivant ›");
   const actions = h("div", { class: "actions" },
-    h("button", { type: "submit" }, "Enregistrer"),
+    bPrec, bSuiv, btnSave,
     h("button", { type: "button", class: "sec", onclick: () => dialogue.close() }, "Annuler"),
     p && h("button", { type: "button", class: "danger", onclick: () => {
       const avecOps = supp.coche();
@@ -138,17 +140,82 @@ export function formPlanifiee(p = null) {
     } }, "Supprimer")
   );
 
-  const { dialogue, formulaire } = modale(p ? "Opération planifiée" : "Nouvelle opération planifiée", [
-    champ("Type de saisie", iType), champ("Nom", iNom), champ("Commentaire", iCom), cSens,
-    cMontant, cSeancesOn, cTarif, cJour, cDecal, cFraisM, cFraisU, tableSeances, cCompte, cDest, cNature, champ("Info", iInfo), cCat,
-    cExport, champ("Fréquence", iFreq), champ("Prochaine échéance", iProchaine), champ("Nombre d'échéances (facultatif, calcule la date de fin)", iNombre), champ("Date de fin (facultative)", iFin), indiceFin, lienProvision, corr.noeud, supp.noeud, erreur, actions
-  ]);
-  if (p) formulaire.querySelector(".champ").hidden = true;
+  const cType = champ("Type de saisie", iType);
+  const ctrlComptes = h("div", {}), ctrlDates = h("div", {});
+  const sec1 = h("div", {}, cType, champ("Nom", iNom), cSens, cMontant, cSeancesOn, cTarif, cJour, cDecal, cFraisM, cFraisU, tableSeances, cCompte, cDest, ctrlComptes, cCat);
+  const sec2 = h("div", {}, champ("Fréquence", iFreq), champ("Prochaine échéance", iProchaine), champ("Nombre d'échéances (facultatif, calcule la date de fin)", iNombre),
+    champ("Date de fin (facultative)", iFin), indiceFin, ctrlDates);
+  const sec3 = h("div", {}, cNature, champ("Commentaire", iCom), champ("Info", iInfo), cExport, lienProvision, corr.noeud, supp.noeud);
+  const sections = [sec1, sec2, sec3];
+  const lireVue = () => { try { return localStorage.getItem("compta.echeance.vue") === "complet" ? "complet" : "assistant"; } catch (e) { return "assistant"; } };
+  const ecrireVue = (v) => { try { localStorage.setItem("compta.echeance.vue", v); } catch (e) { /* sans effet */ } };
+  let vue = p ? "complet" : lireVue();   // la modification d'une échéance existante ouvre le formulaire complet
+  let etape = 1;
+  const titresEtapes = ["Quoi", "Quand", "Options"];
+  const etapes = h("p", { class: "etapes" });
+  const recapFinal = h("p", { class: "recap-prov" });
+  const bVue = h("button", { type: "button", class: "lien" }, "");
+  bVue.addEventListener("click", () => { vue = vue === "assistant" ? "complet" : "assistant"; if (!p) ecrireVue(vue); etape = 1; majVue(); });
+  const { dialogue, formulaire } = modale(p ? "Opération planifiée" : "Nouvelle opération planifiée", [bVue, etapes, sec1, sec2, sec3, recapFinal, erreur, actions]);
+  if (p) cType.hidden = true;
+  function majVue() {
+    const asst = vue === "assistant";
+    sections.forEach((sec, i) => { sec.hidden = asst && etape !== i + 1; });
+    etapes.hidden = !asst; etapes.textContent = `Étape ${etape}/3 · ${titresEtapes[etape - 1]}`;
+    bPrec.hidden = !asst || etape === 1; bSuiv.hidden = !asst || etape === 3; btnSave.hidden = asst && etape !== 3;
+    recapFinal.hidden = asst && etape !== 3;
+    bVue.textContent = asst ? "Passer au formulaire complet" : "Passer à l'assistant";
+    erreur.textContent = "";
+  }
+  // Vérification par étape (les champs ne portent plus d'attribut « required » : les étapes masquées bloqueraient l'enregistrement)
+  function messageEtape(n) {
+    if (n === 1) {
+      if (!iNom.value.trim()) return "Indiquez un nom.";
+      if (iSeancesOn.checked) { if (!(Math.abs(versCentimes(iTarif.value) || 0) > 0)) return "Indique le tarif par séance."; }
+      else { const m = versCentimes(iMontant.value); if (m === null || m === 0) return "Saisissez un montant."; }
+      if (!iCompte.value) return "Choisissez un compte.";
+      if (iType.value === "virement" && iCompte.value === iDest.value) return "Choisissez deux comptes différents.";
+    }
+    if (n === 2) {
+      if (!iProchaine.value) return "Indiquez la prochaine échéance.";
+      if (iFin.value && iFin.value < iProchaine.value) return "La date de fin précède la prochaine échéance.";
+    }
+    return "";
+  }
+  function suivant() { const m = messageEtape(etape); if (m) { erreur.textContent = m; return; } etape = Math.min(3, etape + 1); majVue(); }
+  function allerA(n) {
+    for (let i = etape; i < n; i++) { const m = messageEtape(i); if (m) { erreur.textContent = m; return; } }
+    etape = Math.max(1, Math.min(3, n)); majVue();
+  }
+  // Contrôles en direct, avec correction proposée
+  const alerte = (texte, bouton, action) => h("p", { class: "alerte-saisie" }, "⚠ " + texte + " ", h("button", { type: "button", class: "sec", onclick: () => { action(); majControles(); majRecap(); } }, bouton));
+  function majControles() {
+    const c1 = [], c2 = [];
+    if (iType.value === "virement" && iCompte.value && iCompte.value === iDest.value) c1.push(alerte("Le compte source et le compte destination sont identiques.", "Choisir un autre compte", () => { const autre = comptes.find((c) => c.id !== iCompte.value); if (autre) iDest.value = autre.id; }));
+    if (iFin.value && iProchaine.value && iFin.value < iProchaine.value) c2.push(alerte("La date de fin précède la prochaine échéance.", "Effacer la date de fin", () => { iFin.value = ""; iNombre.value = ""; majNombre(); }));
+    ctrlComptes.replaceChildren(...c1); ctrlDates.replaceChildren(...c2);
+  }
+  // Récapitulatif en clair de ce qui sera créé
+  function majRecap() {
+    const v = iType.value === "virement";
+    const nomCompte = (id) => (comptes.find((c) => c.id === id) || {}).nom || "";
+    const m = iSeancesOn.checked ? null : versCentimes(iMontant.value);
+    if ((!iSeancesOn.checked && !m) || !iProchaine.value) { recapFinal.textContent = ""; return; }
+    const quoi = v ? "Virement" : iSens.value === "1" ? "Recette" : "Dépense";
+    const montant = iSeancesOn.checked ? `montant selon les séances (tarif ${euros(Math.abs(versCentimes(iTarif.value) || 0))})` : euros(Math.abs(m));
+    recapFinal.textContent = `${quoi} de ${montant}, ${libelleFrequence(iFreq.value).toLowerCase()} à partir du ${dateFr(iProchaine.value)}${iFin.value ? ` jusqu'au ${dateFr(iFin.value)}` : ""} · ${nomCompte(iCompte.value)}${v ? " → " + nomCompte(iDest.value) : ""}.`;
+  }
+  for (const e of [iType, iSens, iCompte, iDest, iFreq, iSeancesOn]) e.addEventListener("change", () => { majControles(); majRecap(); });
+  for (const e of [iProchaine, iFin]) e.addEventListener("change", () => { majControles(); majRecap(); });
+  for (const e of [iNombre, iMontant, iTarif]) e.addEventListener("input", () => { majControles(); majRecap(); });
+  majVue(); majControles(); majRecap();
   basculer();
   majSeances();
 
   formulaire.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (vue === "assistant" && etape < 3) { suivant(); return; }
+    for (const n of [1, 2]) { const m = messageEtape(n); if (m) { etape = n; majVue(); erreur.textContent = m; return; } }
     const seancesOn = iSeancesOn.checked;
     const fSeances = fiche();
     if (seancesOn && !fSeances.seances.tarif) { erreur.textContent = "Indique le tarif par séance."; return; }

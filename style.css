@@ -635,3 +635,7 @@ button.lien { background:none; border:0; color:var(--accent); text-decoration:un
 .fiche-duo-grille { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; align-items:end; }
 .fiche-duo .actions-ligne { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
 .ligne-collee { margin:2px 0; font-size:.9rem; }
+
+/* v106 : contrôles en direct dans les formulaires */
+.alerte-saisie { margin:6px 0; padding:8px 10px; border-radius:8px; border:1px solid var(--neg); color:var(--neg); font-size:.9rem; }
+.alerte-saisie button { margin-left:6px; }
