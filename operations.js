@@ -99,7 +99,12 @@ export function monter(conteneur, { id }) {
   const sTri = selecteur(OPTIONS_TRI, tri, { "aria-label": "Tri" });
   const memoriserAffichage = () => { try { localStorage.setItem("compta.compte.affichage", JSON.stringify({ regroupe, tri })); } catch (e) { /* sans effet */ } };
   sGroupe.addEventListener("change", () => { regroupe = sGroupe.value; limite = PAGE; memoriserAffichage(); majListe(); });
-  sTri.addEventListener("change", () => { tri = sTri.value; limite = PAGE; memoriserAffichage(); majListe(); });
+  sTri.addEventListener("change", () => {
+    tri = sTri.value;
+    // Un tri par montant, catégorie ou nom n'a de sens que sur toute la liste : on quitte le regroupement par jour ou par mois
+    if (!tri.startsWith("date") && (regroupe === "jour" || regroupe === "mois")) { regroupe = "aucun"; sGroupe.value = "aucun"; }
+    limite = PAGE; memoriserAffichage(); majListe();
+  });
   const affichage = h("div", { class: "barre filtres" }, sGroupe, sTri);
   const barre = h("div", { class: "barre barre-recherche" }, iRecherche, bFiltre, bTout);
   const liste = h("div", { class: "liste" });
@@ -285,6 +290,11 @@ export function monter(conteneur, { id }) {
     const iconeDe = (cat) => (cat && (cat.icone || (cat.parentId && parId.get(cat.parentId) && parId.get(cat.parentId).icone))) || "";
     const moisTitre = (ym) => { const t = new Date(ym + "-01T12:00:00").toLocaleDateString("fr-FR", { month: "long", year: "numeric" }); return t.charAt(0).toUpperCase() + t.slice(1); };
     const ordre = grouperOperations(lignes, regroupe, tri, { libCat, jourTitre, moisTitre, euros });
+    const nbTotal = ordre.reduce((t, g) => t + g.ops.length, 0);
+    if (regroupe === "identique") {
+      if (!ordre.length) { liste.replaceChildren(h("p", { class: "vide" }, "Aucun montant retrouvé deux fois dans cette sélection.")); return; }
+      noeuds.push(h("p", { class: "note" }, "Montants retrouvés au moins deux fois (valeur absolue). « ↔ » : une dépense et une recette de même montant, remboursement possible."));
+    }
     const aAfficher = [];
     for (const g of ordre) for (const o of g.ops) { if (aAfficher.length >= limite) break; aAfficher.push([o, g]); }
     let groupeCourant = null, carteJour = null;
@@ -332,8 +342,8 @@ export function monter(conteneur, { id }) {
       if (!mode) balayer(enveloppe, ligneEl, { surDroite: () => basculerExport(o), surGauche: () => supprimerAvecAnnulation(o) });
       carteJour.append(enveloppe);
     }
-    if (lignes.length > limite) {
-      noeuds.push(h("button", { class: "sec plus", onclick: () => { limite += PAGE; majListe(); } }, `Afficher plus (${lignes.length - limite} restantes)`));
+    if (nbTotal > limite) {
+      noeuds.push(h("button", { class: "sec plus", onclick: () => { limite += PAGE; majListe(); } }, `Afficher plus (${nbTotal - limite} restantes)`));
     }
     liste.replaceChildren(...noeuds);
   }

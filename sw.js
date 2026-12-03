@@ -1,4 +1,4 @@
-const VERSION = "v110";
+const VERSION = "v111";
 const CACHE = "compta-" + VERSION;
 const COQUILLE = [
   "./",

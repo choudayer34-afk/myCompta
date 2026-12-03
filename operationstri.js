@@ -1,7 +1,7 @@
 // Tri et regroupement des opérations d'un compte (aucun accès au DOM ni à Firebase).
 // Regrouper : jour, mois, catégorie, tranche de montant, ou rien. Trier : date, montant (valeur absolue), catégorie, nom.
-export const OPTIONS_GROUPE = [["jour", "Regrouper : jour"], ["mois", "Regrouper : mois"], ["categorie", "Regrouper : catégorie"], ["montant", "Regrouper : montant"], ["aucun", "Sans regroupement"]];
-export const OPTIONS_TRI = [["date_desc", "Trier : date ↓"], ["date_asc", "Trier : date ↑"], ["montant_desc", "Trier : montant ↓"], ["montant_asc", "Trier : montant ↑"], ["categorie_az", "Trier : catégorie A-Z"], ["nom_az", "Trier : nom A-Z"]];
+export const OPTIONS_GROUPE = [["jour", "Regrouper : jour"], ["mois", "Regrouper : mois"], ["categorie", "Regrouper : catégorie"], ["montant", "Regrouper : tranche de montant"], ["identique", "Regrouper : montants identiques"], ["aucun", "Sans regroupement"]];
+export const OPTIONS_TRI = [["date_desc", "Trier : date ↓"], ["date_asc", "Trier : date ↑"], ["montant_desc", "Trier : montant ↓ (valeur absolue)"], ["montant_asc", "Trier : montant ↑ (valeur absolue)"], ["categorie_az", "Trier : catégorie A-Z"], ["nom_az", "Trier : nom A-Z"]];
 export const GROUPE_DEFAUT = "jour", TRI_DEFAUT = "date_desc";
 
 // Tranches de montant (valeur absolue, en centimes), de la plus grande à la plus petite
@@ -16,8 +16,9 @@ export function trierOperations(lignes, tri, libCat) {
   const cmps = {
     date_desc: (a, b) => plusRecent(a, b) || parCat(a, b),
     date_asc: (a, b) => -plusRecent(a, b) || parCat(a, b),
-    montant_desc: (a, b) => absM(b) - absM(a) || plusRecent(a, b),
-    montant_asc: (a, b) => absM(a) - absM(b) || plusRecent(a, b),
+    // Valeur absolue : une dépense et son remboursement (même montant, signes opposés) se suivent ; à égalité, la dépense d'abord
+    montant_desc: (a, b) => absM(b) - absM(a) || a.montant - b.montant || plusRecent(a, b),
+    montant_asc: (a, b) => absM(a) - absM(b) || a.montant - b.montant || plusRecent(a, b),
     categorie_az: (a, b) => parCat(a, b) || plusRecent(a, b),
     nom_az: (a, b) => (a.nom || "").localeCompare(b.nom || "", "fr") || plusRecent(a, b)
   };
@@ -35,6 +36,19 @@ const statsDe = (ops, euros) => {
 // outils : { libCat, jourTitre, moisTitre, euros }. Les statistiques portent sur toutes les opérations du groupe.
 export function grouperOperations(lignes, regroupe, tri, { libCat, jourTitre, moisTitre, euros }) {
   if (regroupe === "aucun") return [{ cle: "tout", titre: null, stats: null, ops: lignes }];
+  if (regroupe === "identique") {
+    // Montants retrouvés au moins deux fois (valeur absolue) ; « ↔ » quand il y a à la fois une dépense et une recette : remboursement possible
+    const m = new Map();
+    for (const o of lignes) { const k = String(absM(o)); if (!m.has(k)) m.set(k, []); m.get(k).push(o); }
+    const g = [...m.entries()].filter(([, ops]) => ops.length >= 2).map(([cle, ops]) => ({ cle, ops }));
+    g.sort((a, b) => (+b.cle - +a.cle) * (tri === "montant_asc" ? -1 : 1));
+    for (const x of g) {
+      const actives = x.ops.filter((o) => o.statut !== "annule");
+      const deuxSens = actives.some((o) => o.montant < 0) && actives.some((o) => o.montant > 0);
+      x.titre = (deuxSens ? "↔ " : "") + euros(+x.cle); x.stats = statsDe(x.ops, euros);
+    }
+    return g;
+  }
   const cleDe = {
     jour: (o) => o.date,
     mois: (o) => o.date.slice(0, 7),
